@@ -92,23 +92,25 @@ export class FeedbackQueue {
     }
 
     // Identical retries are caught by the caller's receipt. A separate recurrence reopens a resolution.
-    this.sql.exec(
-      `INSERT INTO feedback VALUES(?,?,?,?,?,?,?, ?,1,'new')
+    const row = this.sql
+      .exec(
+        `INSERT INTO feedback VALUES(?,?,?,?,?,?,?, ?,1,'new')
       ON CONFLICT(kind,subject,actual,expected) DO UPDATE SET
       occurrences=occurrences+1,last=MAX(last+1,excluded.last),
       workaround=CASE WHEN excluded.workaround='' THEN workaround ELSE excluded.workaround END,
-      state=CASE WHEN state='resolved' THEN 'new' ELSE state END`,
-      id,
-      kind,
-      subject,
-      actual,
-      expected,
-      workaround,
-      now,
-      now,
-    );
+      state=CASE WHEN state='resolved' THEN 'new' ELSE state END RETURNING id`,
+        id,
+        kind,
+        subject,
+        actual,
+        expected,
+        workaround,
+        now,
+        now,
+      )
+      .one();
 
-    return { id, status: "sent" as const };
+    return { id: Schema.decodeUnknownSync(Id)(row.id), status: "sent" as const };
   }
 
   review(owner: string, action: typeof FeedbackReview.Type, now: number) {

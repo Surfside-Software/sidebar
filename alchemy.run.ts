@@ -1,28 +1,30 @@
 import * as Alchemy from "alchemy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Effect } from "effect";
+import { Config, Effect, Layer } from "effect";
+import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
+import { delivery, workerRoutes } from "./src/hosting.ts";
 
-/** The demo uses a single local workspace. Production access stays gated on auth. */
+const from = "login@" + delivery.sender;
+
+/** A single invite-only stage. Never publish the demo, a development URL or previews. */
 export const Website = Cloudflare.Website.EffectUI("Website", {
   main: "src/worker.ts",
-  assets: {
-    runWorkerFirst: [
-      "/api/*",
-      "/mcp",
-      "/.well-known/*",
-      "/connect",
-      "/consent",
-      "/pilot",
-      "/pilot/*",
-    ],
-  },
+  domain: delivery.staging,
+  workersDev: { enabled: false, previewsEnabled: false },
+  assets: { runWorkerFirst: workerRoutes },
   env: {
-    IDENTITY: Cloudflare.D1.Database("Identity"),
+    IDENTITY: Cloudflare.D1.Database("Identity", { migrations: "./migrations" }),
     WORKSPACES: Cloudflare.DurableObject("Workspace"),
+    MAIL: Cloudflare.Email.SendEmail("MAIL", { allowedSenderAddresses: [from] }),
     APP_STAGE: Alchemy.Stage,
+    SIDEBAR_OWNER: Config.Redacted("SIDEBAR_OWNER"),
+    SIDEBAR_HANDLE: "stephen",
+    SIDEBAR_FROM: from,
+    SIDEBAR_ORIGIN: "https://" + delivery.staging,
+    PILOT_SECRET: Config.Redacted("SIDEBAR_SECRET"),
   },
   compatibility: { date: "2026-12-08", flags: ["nodejs_compat"] },
-  observability: { enabled: true },
+  observability: { enabled: false },
   memo: {
     include: [
       "src/**",
@@ -43,17 +45,25 @@ export default Alchemy.Stack(
   "sidebar",
   {
     providers: Cloudflare.providers(),
-    state: Cloudflare.state(),
+    state: Alchemy.localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie),
   },
   Effect.gen(function* () {
     const stage = yield* Alchemy.Stage;
 
-    if (!["development", "staging", "production"].includes(stage)) {
+    if (stage !== "staging") {
       return yield* Effect.die(new Error(`Unknown deployment stage: ${stage}`));
     }
 
-    const site = yield* Website;
+    const zone = Cloudflare.Zone.Zone.lookup({ name: "sidebar.run" });
 
-    return { url: site.url };
+    const mail = yield* Cloudflare.Email.SendingSubdomain("Mail", {
+      zoneId: zone.zoneId,
+      name: delivery.sender,
+      previewEnabled: false,
+    });
+
+    yield* Website;
+
+    return { url: "https://" + delivery.staging, senderReady: mail.enabled };
   }),
 );

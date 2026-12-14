@@ -20,7 +20,7 @@ workspace().pipe(
     },
     onFailure: () =>
       Effect.sync(() => {
-        root.textContent = "Couldn’t open the local console. ";
+        root.textContent = "Couldn’t open the inspector. ";
         const retry = document.createElement("button");
         retry.textContent = "Retry";
         retry.onclick = () => location.reload();

@@ -3,9 +3,21 @@ import { Schema } from "effect";
 import { once } from "node:events";
 import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthClientInformationMixed } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { base, profileFile, resource, saveGrant } from "./grant.ts";
+import { defaultOrigin, Origin, profileFile, saveGrant } from "./grant.ts";
 
 async function link() {
+  const index = process.argv.indexOf("--origin");
+  const base = index === -1 ? defaultOrigin : process.argv[index + 1];
+
+  if (!Schema.is(Origin)(base)) {
+    console.error("Use an HTTPS origin or a loopback address without a path.");
+    process.exitCode = 1;
+
+    return;
+  }
+
+  const resource = base + "/mcp";
+  console.log("Requesting a Sidebar connection to", base);
   const file = profileFile(process.argv[2]);
   const state = crypto.randomUUID();
   const callback = Promise.withResolvers<string>();
@@ -42,11 +54,16 @@ async function link() {
       saveTokens: async (tokens) => {
         if (!info || !tokens.refresh_token || !tokens.expires_in)
           throw new Error("Incomplete grant");
-        await saveGrant(file, info.client_id, {
-          access_token: tokens.access_token,
-          refresh_token: tokens.refresh_token,
-          expires_in: tokens.expires_in,
-        });
+        await saveGrant(
+          file,
+          info.client_id,
+          {
+            access_token: tokens.access_token,
+            refresh_token: tokens.refresh_token,
+            expires_in: tokens.expires_in,
+          },
+          base,
+        );
       },
       redirectToAuthorization: (url) => {
         if (url.origin !== base) throw new Error("Unexpected issuer");
@@ -98,6 +115,6 @@ async function link() {
 }
 
 await link().catch(() => {
-  console.error("Could not connect Sidebar. Check the local server and restart sign-in.");
+  console.error("Could not connect Sidebar. Check the server and restart sign-in.");
   process.exitCode = 1;
 });

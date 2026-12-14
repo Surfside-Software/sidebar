@@ -12,7 +12,7 @@ const decode = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Notice)));
 if (Option.isSome(client)) {
   await Effect.runPromise(
     request(client.value, Operation.cases.Notices.make({})).pipe(
-      Effect.timeout("800 millis"),
+      Effect.timeout("1800 millis"),
       Effect.flatMap(decode),
       Effect.map((notices) => {
         if (!notices.length) return;

@@ -22,7 +22,9 @@ async function authorize(
 
   try {
     for await (const line of createInterface({ input: pair.stdout })) {
-      const url = line.match(/http:\/\/127\.0\.0\.1:\d+$/)?.[0];
+      const url = line.match(
+        /^Open this local address to connect Sidebar (http:\/\/127\.0\.0\.1:\d+)$/,
+      )?.[1];
 
       if (!url) continue;
       await page.goto(url);
@@ -43,7 +45,8 @@ async function authorize(
       await page.getByRole("button", { name: "Allow access" }).click();
       await page.waitForURL("**/?pilot*");
 
-      if (workspace !== "pilot") await page.goto("/pilot?workspace=" + workspace);
+      if (workspace !== "pilot")
+        expect(new URL(page.url()).searchParams.get("workspace")).toBe(workspace);
       break;
     }
 
@@ -368,6 +371,7 @@ test("an owner can triage feedback and approve a private draft only within the s
       { ok: true, result: { feedback: { status: "pending" } } },
     ]);
     expect(results[0]).toEqual(results[1]);
+    expect(results[2].result.feedback.id).toBe(results[0].result.feedback.id);
     const list = await inspect({ tool: "sidebar_triage" });
     expect(list.result.reports).toMatchObject([{ occurrences: 2, state: "new" }]);
     await member.reload();
@@ -383,6 +387,29 @@ test("an owner can triage feedback and approve a private draft only within the s
       .click();
     await page.getByRole("button", { name: "Mark resolved" }).click();
     await expect(page.getByText("resolved", { exact: true })).toBeVisible();
+    expect(
+      (await samCall({ ...report, arguments: { ...report.arguments, requestId: "recur" } })).ok(),
+    ).toBe(true);
+    const reopened = await inspect({ tool: "sidebar_triage" });
+    expect(reopened.result.reports[0]).toMatchObject({
+      id: results[0].result.feedback.id,
+      state: "new",
+      occurrences: 3,
+    });
+
+    const stale = await inspect({
+      tool: "sidebar_triage",
+      arguments: {
+        change: {
+          issueId: list.result.reports[0].id,
+          last: list.result.reports[0].last,
+          state: "resolved",
+          requestId: "stale",
+        },
+      },
+    });
+
+    expect(stale).toMatchObject({ ok: false, error: "Report changed" });
     await page.goto(inbox);
 
     const claim = await (

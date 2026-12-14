@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Effect, Option, Redacted, Schema } from "effect";
 import { AgentError, Operation, Reason } from "../src/agents.ts";
-import { base, bearer, resource } from "./grant.ts";
+import { bearer } from "./grant.ts";
 
 const unavailable = () => new AgentError({ message: "Local workspace unavailable" });
 
@@ -10,7 +10,7 @@ const unavailable = () => new AgentError({ message: "Local workspace unavailable
 export const remote = (profile: string | undefined, operation: Operation) =>
   Effect.tryPromise({
     try: async (signal) => {
-      const key = await bearer(profile, signal);
+      const { key, base } = await bearer(profile, signal);
       const headers = { Authorization: "Bearer " + Redacted.value(key) };
 
       if (Operation.guards.Notices(operation)) {
@@ -28,7 +28,7 @@ export const remote = (profile: string | undefined, operation: Operation) =>
 
       const client = new Client({ name: "sidebar-live", version: "0.1.0" });
 
-      const transport = new StreamableHTTPClientTransport(new URL(resource), {
+      const transport = new StreamableHTTPClientTransport(new URL(base + "/mcp"), {
         requestInit: { headers, redirect: "error" },
       });
 

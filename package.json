@@ -13,11 +13,13 @@
     "build": "node scripts/build-web.ts",
     "test": "vp test run",
     "test:e2e": "playwright test",
-    "verify": "pnpm check && pnpm test && pnpm build && pnpm test:e2e",
+    "verify": "pnpm check && pnpm test && pnpm build && pnpm build:client && pnpm test:e2e",
     "effect:setup": "effect-tsgo patch --typescript-package @typescript/native",
     "deploy:staging": "node scripts/deploy.mjs staging",
     "deploy:production": "node scripts/deploy.mjs production",
-    "check": "vp check && tsc --noEmit"
+    "check": "vp check && tsc --noEmit",
+    "build:client": "node scripts/build-client.ts",
+    "test:auth": "pnpm build && pnpm build:client && playwright test tests/e2e/pilot.spec.ts tests/e2e/hosted.spec.ts"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "1.7.30",
@@ -40,6 +42,7 @@
     "@types/node": "26.6.12",
     "@typescript/native": "npm:typescript@7.0.2",
     "alchemy": "2.0.0-beta.88",
+    "esbuild": "0.28.2",
     "miniflare": "5.20261208.1",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",

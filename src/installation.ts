@@ -1,11 +1,7 @@
 import { Schema } from "effect";
 import { Email, TestEmail } from "./directory.ts";
 import { Name } from "./inbox.ts";
-
-export const delivery = {
-  staging: "staging.sidebar.run",
-  sender: "mail.staging.sidebar.run",
-};
+import { delivery } from "./hosting.ts";
 
 const Config = Schema.Struct({
   APP_STAGE: Schema.Literals(["development", "staging", "standalone"]),

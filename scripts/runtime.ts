@@ -1,0 +1,100 @@
+import { Log, LogLevel, Miniflare, type MiniflareFetcherBinding } from "miniflare";
+import { readdir, readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { workerRoutes } from "../src/hosting.ts";
+
+type Settings = {
+  origin: string;
+  secret: string;
+  owner: string;
+  handle: string;
+  port?: number;
+  directory?: string | undefined;
+} & (
+  | { stage: "development"; keys: string; mailbox: MiniflareFetcherBinding }
+  | { stage: "standalone"; from: string; mailbox: MiniflareFetcherBinding }
+  | { stage: "staging"; from: string; outbox: string }
+);
+
+/** Run the built Worker, with only the bindings appropriate for this installation. */
+export async function startRuntime(settings: Settings) {
+  const server = resolve("dist/ssr");
+  const files = await readdir(server, { recursive: true });
+
+  const modules = await Promise.all(
+    files
+      .filter((file) => file.endsWith(".js"))
+      .map(
+        async (file) =>
+          [file, { type: "esm", contents: await readFile(join(server, file), "utf8") }] as const,
+      ),
+  );
+
+  const text = (value: string) => ({ type: "text" as const, value });
+
+  const local = new Miniflare({
+    host: "127.0.0.1",
+    port: settings.port ?? 0,
+    log: new Log(LogLevel.NONE),
+    resourcePersistencePath: settings.directory,
+    resourceTmpPath: settings.stage === "staging" ? settings.outbox : undefined,
+    workers: [
+      {
+        config: {
+          name: "sidebar",
+          compatibilityDate: "2026-12-08",
+          compatibilityFlags: ["nodejs_compat"],
+          manifest: {
+            mainModule: "index.js",
+            modulesRoot: server,
+            modules: Object.fromEntries(modules),
+          },
+          env: {
+            IDENTITY: { type: "d1", id: "sidebar-identity" },
+            WORKSPACES: { type: "durable-object", worker: "sidebar", exportName: "Workspace" },
+            APP_STAGE: text(settings.stage),
+            SIDEBAR_HANDLE: text(settings.handle),
+            SIDEBAR_OWNER: text(settings.owner),
+            SIDEBAR_ORIGIN: text(settings.origin),
+            PILOT_SECRET: text(settings.secret),
+            ...(settings.stage === "development"
+              ? { LOCAL_AGENT_KEYS: text(settings.keys) }
+              : { SIDEBAR_FROM: text(settings.from) }),
+            ...(settings.stage === "staging"
+              ? { MAIL: { type: "send-email", allowedSenderAddresses: [settings.from] } }
+              : { MAILBOX: settings.mailbox }),
+          },
+          exports: { Workspace: { type: "durable-object", storage: "sqlite" } },
+          assets: {
+            directory: resolve("dist/client"),
+            hasUserWorker: true,
+            runWorkerFirst: workerRoutes,
+          },
+        },
+      },
+    ],
+  });
+
+  try {
+    await local.ready;
+    const identity = await local.getD1Database("IDENTITY", "sidebar");
+    await identity.exec("CREATE TABLE IF NOT EXISTS schema_history (filename TEXT PRIMARY KEY)");
+
+    for (const path of (await readdir("migrations")).sort()) {
+      if (!path.endsWith(".sql")) continue;
+
+      if (
+        await identity.prepare("SELECT 1 FROM schema_history WHERE filename=?").bind(path).first()
+      )
+        continue;
+      const sql = await readFile(join("migrations", path), "utf8");
+      await identity.exec(sql);
+      await identity.prepare("INSERT INTO schema_history VALUES (?)").bind(path).run();
+    }
+
+    return { local, identity };
+  } catch (error) {
+    await local.dispose();
+    throw error;
+  }
+}

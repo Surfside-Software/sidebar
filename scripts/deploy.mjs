@@ -1,52 +1,54 @@
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
-const stage = process.argv[2];
-
-if (stage !== "staging" && stage !== "production") throw new Error("Choose staging or production.");
+if (process.argv[2] !== "staging")
+  throw new Error("Only the private staging installation can be deployed.");
 
 const manifest = JSON.parse(readFileSync(".project-kit/manifest.json", "utf8"));
-const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-const auth = manifest.settings?.authentication;
 
-if (auth === "undecided" || !["none", "private", "accounts"].includes(auth)) {
-  throw new Error(
-    "Decide and record authentication in .project-kit/manifest.json before deployment.",
-  );
-}
+if (manifest.settings?.authentication !== "accounts")
+  throw new Error("Sidebar requires an authenticated workspace.");
 
-if (auth !== "none") {
-  if (!pkg.scripts?.["test:auth"])
-    throw new Error(
-      "Implement authentication and a test:auth script covering rejected and authorized requests before deployment.",
-    );
-  const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-
-  const result = spawnSync(pnpm, ["test:auth"], {
-    stdio: "inherit",
-    shell: process.platform === "win32",
-  });
-
-  if (result.status !== 0) process.exit(result.status ?? 1);
-}
-
-const head = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" });
 const status = spawnSync("git", ["status", "--porcelain"], { encoding: "utf8" });
 
-if (head.status !== 0 || status.status !== 0 || status.stdout.trim())
+if (status.status !== 0 || status.stdout.trim())
   throw new Error("Deploy a clean, committed checkout.");
 
-if (stage === "production" && process.env.STAGED_COMMIT !== head.stdout.trim()) {
-  throw new Error(
-    "Promote a commit successfully deployed to staging using the production workflow.",
-  );
-}
+const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+
+const tests = spawnSync(pnpm, ["test:auth"], {
+  stdio: "inherit",
+  shell: process.platform === "win32",
+});
+
+if (tests.status !== 0) process.exit(tests.status ?? 1);
+
+process.umask(0o077);
+
+const directory = join(homedir(), ".local", "share", "sidebar", "staging");
+
+process.env.ALCHEMY_DIR ??= join(directory, "alchemy");
+
+if (!process.env.SIDEBAR_OWNER) process.loadEnvFile(join(directory, "config.env"));
+
+if (
+  !process.env.SIDEBAR_OWNER ||
+  (process.env.SIDEBAR_SECRET?.length ?? 0) < 32 ||
+  (process.env.ALCHEMY_STATE_PASSPHRASE?.length ?? 0) < 32
+)
+  throw new Error("Configure the owner, signing secret and state passphrase for staging.");
 
 const alchemy = fileURLToPath(new URL("../node_modules/alchemy/bin/cli.js", import.meta.url));
 
-const result = spawnSync(process.execPath, [alchemy, "deploy", "--stage", stage], {
-  stdio: "inherit",
-});
+const result = spawnSync(
+  process.execPath,
+  [alchemy, "deploy", "--stage", "staging", "--no-input", "--yes"],
+  {
+    stdio: "inherit",
+  },
+);
 
 process.exit(result.status ?? 1);

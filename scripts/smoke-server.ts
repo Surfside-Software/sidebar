@@ -1,6 +1,7 @@
-import { Miniflare, Response as LocalResponse } from "miniflare";
+import { startRuntime } from "./runtime.ts";
+import { Response as LocalResponse } from "miniflare";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const development = process.argv.includes("--dev");
@@ -32,84 +33,32 @@ const secret = development
   ? await readFile(secretFile, "utf8")
   : crypto.randomUUID() + crypto.randomUUID();
 
-const server = resolve("dist/ssr");
-const files = await readdir(server, { recursive: true });
+const port = development ? 5173 : 4173;
 
-const modules = await Promise.all(
-  files
-    .filter((file) => file.endsWith(".js"))
-    .map(
-      async (file) =>
-        [file, { type: "esm", contents: await readFile(join(server, file), "utf8") }] as const,
-    ),
-);
+const { local, identity } = await startRuntime({
+  stage: "development",
+  owner: "avery@sidebar.test",
+  handle: "avery",
+  secret,
+  keys,
+  port,
+  origin: "http://127.0.0.1:" + port,
+  directory: development ? resolve(".local") : undefined,
+  mailbox: {
+    type: "fetcher",
+    handler: async (request) => {
+      const handle = new URL(request.url).pathname.slice(1);
 
-const local = new Miniflare({
-  host: "127.0.0.1",
-  port: development ? 5173 : 4173,
-  resourcePersistencePath: development ? resolve(".local") : undefined,
-  workers: [
-    {
-      config: {
-        name: "sidebar",
-        compatibilityDate: "2026-12-08",
-        compatibilityFlags: ["nodejs_compat"],
-        manifest: {
-          mainModule: "index.js",
-          modulesRoot: server,
-          modules: Object.fromEntries(modules),
-        },
-        env: {
-          IDENTITY: { type: "d1", id: "sidebar-identity" },
-          SIDEBAR_HANDLE: { type: "text", value: "avery" },
-          SIDEBAR_OWNER: { type: "text", value: "avery@sidebar.test" },
-          SIDEBAR_ORIGIN: {
-            type: "text",
-            value: "http://127.0.0.1:" + (development ? "5173" : "4173"),
-          },
-          PILOT_SECRET: { type: "text", value: secret },
-          MAILBOX: {
-            type: "fetcher",
-            handler: async (request) => {
-              const handle = new URL(request.url).pathname.slice(1);
+      if (!/^[a-z][a-z0-9-]{0,31}(\.invite)?$/.test(handle))
+        return new LocalResponse(null, { status: 400 });
+      await writeFile(join(mailbox, handle), await request.text(), { mode: 0o600 });
 
-              if (!/^[a-z][a-z0-9-]{0,31}(\.invite)?$/.test(handle))
-                return new LocalResponse(null, { status: 400 });
-              await writeFile(join(mailbox, handle), await request.text(), { mode: 0o600 });
-
-              return new LocalResponse(null, { status: 204 });
-            },
-          },
-          LOCAL_AGENT_KEYS: { type: "text", value: keys },
-          APP_STAGE: { type: "text", value: "development" },
-          WORKSPACES: { type: "durable-object", worker: "sidebar", exportName: "Workspace" },
-        },
-        exports: { Workspace: { type: "durable-object", storage: "sqlite" } },
-        assets: {
-          directory: resolve("dist/client"),
-          hasUserWorker: true,
-          runWorkerFirst: [
-            "/api/*",
-            "/mcp",
-            "/.well-known/*",
-            "/connect",
-            "/consent",
-            "/pilot",
-            "/pilot/*",
-          ],
-        },
-      },
+      return new LocalResponse(null, { status: 204 });
     },
-  ],
+  },
 });
 
 const url = await local.ready;
-
-const identity = await local.getD1Database("IDENTITY", "sidebar");
-
-for (const path of (await readdir("migrations")).sort()) {
-  if (path.endsWith(".sql")) await identity.exec(await readFile(join("migrations", path), "utf8"));
-}
 
 for (const who of ["avery", "sam", "maya"]) {
   await identity

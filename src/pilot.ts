@@ -51,8 +51,8 @@ function emailInput(value: FormDataEntryValue | null) {
   return Schema.is(Email)(email) ? email : undefined;
 }
 
-function inspector(space: string, thread: string | null) {
-  const query = space === "pilot" && !thread ? "" : "&workspace=" + space;
+function inspector(space: string, thread: string | null, multiple: boolean) {
+  const query = space === "pilot" && !thread && !multiple ? "" : "&workspace=" + space;
 
   return "/?pilot" + query + (thread ? "&thread=" + thread : "");
 }
@@ -252,9 +252,16 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
   const email = session.user.email;
   const memberships = await db.enter(email);
 
+  // The loopback client returns to /pilot after consent. A short-lived hint selects
+  // the approved workspace only for that navigation. API access stays pinned to the tab.
+  const hint =
+    pathname === "/pilot"
+      ? request.headers.get("cookie")?.match(/(?:^|; *)sidebar_return=([a-z0-9-]+)/)?.[1]
+      : undefined;
+
   const membership = selected
     ? memberships.find((item) => item.space === selected)
-    : memberships[0];
+    : (memberships.find((item) => item.space === hint) ?? memberships[0]);
 
   if (!membership)
     return pathname === "/pilot/workspace"
@@ -266,7 +273,11 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
   const { space, address: owner } = membership;
 
-  if (pathname === "/pilot") return redirect(inspector(space, target));
+  if (pathname === "/pilot")
+    return redirect(
+      inspector(space, target, memberships.length > 1),
+      hint ? "sidebar_return=; Max-Age=0; Path=/pilot; HttpOnly; SameSite=Lax" : null,
+    );
 
   if (pathname === "/pilot/workspace") {
     const member = await access(membership);
@@ -403,6 +414,14 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
     if (!result.ok)
       return consent("Couldn’t link this agent. Restart authorization from your client.");
+
+    return redirect(
+      response.url,
+      "sidebar_return=" +
+        chosen.space +
+        "; Max-Age=60; Path=/pilot; HttpOnly; SameSite=Lax" +
+        (origin.startsWith("https:") ? "; Secure" : ""),
+    );
   }
 
   return redirect(response.url);
