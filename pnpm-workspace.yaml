@@ -1,0 +1,42 @@
+minimumReleaseAgeExclude:
+  - "effect@4.2.1"
+  - "vite-plus@1.10.0"
+  - "vitest@5.1.2"
+  - "@effect/tsgo@0.78.0"
+  - "@types/node@26.6.12"
+  - "@oxlint/plugins@1.97.0"
+  - "@opentelemetry/api@1.10.0"
+  - "@playwright/test@1.66.0"
+  - "alchemy@2.0.0-beta.88"
+  - "@alchemy.run/cloudflare@2.0.0-beta.88"
+  - "@alchemy.run/frontend-frameworks@2.0.0-beta.88"
+  - "@cloudflare/workers-types@5.20261211.1"
+  - "@effect/platform-node@4.2.1"
+  - "miniflare@5.20261208.1"
+  - "@effect/tsgo-darwin-arm64@0.78.0"
+  - "@effect/tsgo-darwin-x64@0.78.0"
+  - "@effect/tsgo-linux-arm64@0.78.0"
+  - "@effect/tsgo-linux-arm@0.78.0"
+  - "@effect/tsgo-linux-x64@0.78.0"
+  - "@effect/tsgo-win32-arm64@0.78.0"
+  - "@effect/tsgo-win32-x64@0.78.0"
+  - "@voidzero-dev/vite-plus-core@8.4.2000"
+  - "@voidzero-dev/vite-plus-darwin-arm64@1.10.0"
+  - "@voidzero-dev/vite-plus-darwin-x64@1.10.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.10.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.10.0"
+  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.10.0"
+  - "@voidzero-dev/vite-plus-linux-x64-musl@1.10.0"
+  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.10.0"
+  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.10.0"
+  - "playwright@1.66.0"
+  - "playwright-core@1.66.0"
+overrides:
+  "@effect/platform-node-shared": 4.2.1
+  hono: 4.13.27
+  # Cloudflare’s preset requires this exact version within Alchemy’s dependency range.
+  unenv: 2.0.0-rc.24
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
+allowBuilds:
+  esbuild: true
+  workerd: true

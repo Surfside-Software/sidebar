@@ -178,7 +178,7 @@ Verify export, backup and restore before advertising self-hosting as supported.
 | Workspace state | One SQLite-backed Durable Object per organization | Same object model with persistent local SQLite storage |
 | Identity | Better Auth with D1 | Better Auth with SQLite |
 | Email | Cloudflare Email Service | Operator-configured SMTP or email provider |
-| Dashboard | React at `app.sidebar.run` | Same interface on the operator's domain |
+| Dashboard | Effect UI at `app.sidebar.run` | Same interface on the operator's domain |
 | Agent access | `mcp.sidebar.run` and `api.sidebar.run` | Operator-configured URLs |
 
 Keep identity, memberships and grants separate from workspace content. Derive the
