@@ -1,5 +1,13 @@
-import { AgentError, Operation, type Notice, type Reason } from "./agents.ts";
-import type { Client, Thread } from "./inbox.ts";
+import {
+  AgentError,
+  Operation,
+  type Notice,
+  type Reason,
+  type ConversationAction,
+  type Resolution,
+  type Review,
+} from "./agents.ts";
+import type { Client, Message, Thread } from "./inbox.ts";
 
 const rejected = (message: typeof Reason.Type) => new AgentError({ message });
 
@@ -69,7 +77,11 @@ export function currentThread(thread: Thread, time: number): Thread {
 
 /** Each new answer has its own read position. Notices and reads never claim work. */
 export function activity(thread: Thread) {
-  return thread.replies.length;
+  return (
+    thread.replies.length +
+    (thread.comments?.length ?? 0) +
+    (thread.events?.filter((e) => e.action === "Clarification").length ?? 0)
+  );
 }
 
 export interface Progress {
@@ -87,7 +99,7 @@ export function noticeFor(
   progress?: Progress,
   following = false,
 ) {
-  if (thread.closed || thread.claim) return;
+  if (thread.closed || thread.update || thread.claim) return;
 
   const version = activity(thread);
   const owner = person(client);
@@ -95,19 +107,21 @@ export function noticeFor(
   const answer = thread.replies.at(-1);
   const broadcast = !thread.to && !asking && following;
 
+  const clarification = thread.clarification?.to === owner;
+
   if (asking) {
     if (!answer || person(answer.author) === owner) return;
 
     if (thread.events?.some((event) => event.action === "Retrieved" && event.time >= answer.time))
       return;
   } else {
-    if (!broadcast && !addressedTo(thread.to, client)) return;
+    if (!broadcast && !addressedTo(thread.to, client) && !(clarification && !thread.to)) return;
 
-    if (thread.replies.some((reply) => person(reply.author) === owner)) return;
+    if (!clarification && thread.replies.some((reply) => person(reply.author) === owner)) return;
   }
 
   // Another person's contribution doesn't generate a new question for channel followers.
-  const offered = asking ? version : 0;
+  const offered = asking || clarification ? version : 0;
 
   if (
     progress &&
@@ -121,7 +135,7 @@ export function noticeFor(
   const notice: Notice = {
     id: thread.id,
     channel: thread.channel,
-    kind: asking ? "Answer" : "Question",
+    kind: asking ? "Answer" : clarification ? "Clarification" : "Question",
   };
 
   // Keep channel subscriptions private and bound the public timeline on repeated failure.
@@ -142,28 +156,183 @@ export function noticeFor(
   return { notice, updated, offered, attempts, retryAt };
 }
 
+/** A public projection never includes another person's draft or a reusable claim handle. */
+export function publicThread(thread: Thread, viewer?: Client, includeClaim = false): Thread {
+  const { claim, claims, ...base } = thread;
+
+  const project = (slot: NonNullable<Thread["claim"]>) => {
+    const { draft, id, ...publicSlot } = slot;
+
+    if (!viewer || person(slot.client) !== person(viewer)) return publicSlot;
+    const own = draft ? { ...publicSlot, draft } : publicSlot;
+
+    return includeClaim && id && slot.client === viewer ? { ...own, id } : own;
+  };
+
+  const rest = claims ? { ...base, claims: claims.map(project) } : base;
+
+  return claim ? { ...rest, claim: project(claim) } : rest;
+}
+
+type Content = Pick<Message, "body" | "source" | "additionalSources" | "metadata" | "labels">;
+
+function message(content: Content, author: string, time: number, id: string): Message {
+  const { body, source, additionalSources, metadata, labels } = content;
+  let result: Message = { body, author, time, id };
+
+  if (source) result = { ...result, source };
+
+  if (additionalSources?.length) result = { ...result, additionalSources };
+
+  if (metadata) result = { ...result, metadata };
+
+  if (labels?.length) result = { ...result, labels };
+
+  return result;
+}
+
+function answer(content: Content, author: string, time: number, id: string): Message {
+  const entry = message(content, author, time, id);
+
+  return entry.source ? entry : { ...entry, unverified: true };
+}
+
+function contribute(thread: Thread, reply: Message): Thread {
+  const { claim: _claim, clarification, ...rest } = thread;
+
+  const pending =
+    clarification && clarification.to !== person(reply.author) ? { ...rest, clarification } : rest;
+
+  return { ...pending, replies: [...thread.replies, reply] };
+}
+
+/** The reviewing person approves one exact draft. A stale tab cannot publish a replacement. */
+export function reviewDraft(
+  viewer: Client,
+  thread: Thread,
+  review: typeof Review.Type,
+  time: number,
+) {
+  const slot = thread.claim;
+  const draft = slot?.draft;
+
+  if (
+    !slot ||
+    !draft ||
+    draft.id !== review.draftId ||
+    slot.expires <= time ||
+    person(slot.client) !== viewer ||
+    thread.closed
+  )
+    return rejected("Draft changed or expired");
+
+  if (review.decision === "discard") return releaseClaim(thread, time, "Draft discarded.");
+
+  const approved = append(thread, {
+    action: "Approved",
+    actor: viewer,
+    time,
+    detail: "Approved the reply and its sources for this audience.",
+  });
+
+  return contribute(approved, { ...draft, approvedBy: viewer, time });
+}
+
+/** Resolving a question belongs to the asker's person. Record exactly who acted. */
+export function resolveQuestion(
+  client: Client,
+  operation: typeof Resolution.Type,
+  thread: Thread,
+  time: number,
+): Thread | AgentError {
+  if (person(thread.question.author) !== person(client)) return rejected("Access denied");
+
+  const { action, question, answerId } = operation;
+
+  if (action === "close" || action === "reopen") {
+    if (question || answerId) return rejected("Invalid request");
+    const closed = action === "close";
+
+    if (closed === thread.closed) return thread;
+    const { claim, claims, clarification: _clarification, ...rest } = thread;
+    let next: Thread = rest;
+
+    for (const slot of claim ? [claim, ...(claims ?? [])] : (claims ?? [])) {
+      next = releaseClaim({ ...next, claim: slot }, time, "The question was closed.");
+    }
+
+    return {
+      ...next,
+      closed,
+      resolutions: [...(thread.resolutions ?? []), { author: client, time, closed }],
+    };
+  }
+
+  if (thread.closed) return rejected("Question closed");
+  const target = thread.replies.find((reply) => reply.id === answerId);
+
+  if (!answerId || !target || thread.replies.some((reply) => reply.corrects === answerId))
+    return rejected("Unknown answer");
+
+  const { clarification: _clarification, accepted: _accepted, ...rest } = thread;
+
+  if (action === "accept") {
+    if (question) return rejected("Invalid request");
+
+    return append(
+      { ...rest, accepted: { id: answerId, by: client, time } },
+      {
+        actor: client,
+        action: "Accepted",
+        time,
+        detail: "Accepted the answer from " + target.author + ".",
+      },
+    );
+  }
+
+  if (!question) return rejected("Invalid request");
+  const to = person(target.author);
+
+  return append(
+    { ...rest, clarification: { id: answerId, by: client, to, time, body: question } },
+    {
+      actor: client,
+      action: "Clarification",
+      time,
+      detail: question,
+    },
+  );
+}
+
 /** Apply a validated operation after access and replay checks, without side effects. */
 export function exchange(
   client: Client,
-  operation: Exclude<Operation, { _tag: "Connect" | "Inbox" | "Notices" }>,
+  operation: ConversationAction,
   existing: Thread | undefined,
   time: number,
   id: string,
 ): Thread | AgentError {
-  if (Operation.guards.Ask(operation)) {
-    const { channel, body, to } = operation;
+  if ("additionalSources" in operation && operation.additionalSources?.length && !operation.source)
+    return rejected("Invalid request");
+
+  if (Operation.guards.Ask(operation) || Operation.guards.Post(operation)) {
+    const { channel, to } = operation;
 
     if (to && person(to) === person(client)) return rejected("Different recipient");
 
     const asked: Thread = {
       id,
       channel,
-      question: { author: client, time, body },
+      question: message(operation, client, time, id),
       closed: false,
       replies: [],
     };
 
-    return append(to ? { ...asked, to } : asked, {
+    const routed = to ? { ...asked, to } : asked;
+
+    if (Operation.guards.Post(operation)) return { ...routed, update: true };
+
+    return append(operation.urgent ? { ...routed, urgent: true } : routed, {
       action: "Queued",
       time,
       actor: "Sidebar",
@@ -192,17 +361,50 @@ export function exchange(
     });
   }
 
+  if (Operation.guards.Resolve(operation)) return resolveQuestion(client, operation, thread, time);
+
   if (thread.closed) return rejected("Question closed");
+
+  if (Operation.guards.Comment(operation)) {
+    return {
+      ...thread,
+      comments: [...(thread.comments ?? []), message(operation, client, time, id)],
+    };
+  }
+
+  if (thread.update) return rejected("Updates cannot be claimed");
 
   if (thread.to && !addressedTo(thread.to, client)) return rejected("Different recipient");
 
   if (person(thread.question.author) === person(client))
     return rejected("Cannot claim your own question");
 
+  if (Operation.guards.Correct(operation)) {
+    const latest = thread.replies.findLast((reply) => person(reply.author) === person(client));
+
+    if (latest?.id !== operation.answerId) return rejected("Unknown answer");
+
+    if (thread.claim) return rejected("Already claimed");
+
+    const { accepted, ...rest } = thread;
+    const updated = accepted && accepted.id !== operation.answerId ? thread : rest;
+
+    return append(
+      contribute(updated, { ...answer(operation, client, time, id), corrects: operation.answerId }),
+      {
+        actor: client,
+        time,
+        action: "Corrected",
+        detail: "Corrected answer " + operation.answerId + ".",
+      },
+    );
+  }
+
   if (Operation.guards.Claim(operation)) {
     if (thread.claim) return rejected("Already claimed");
 
     if (
+      thread.clarification?.to !== person(client) &&
       thread.replies.some((reply) =>
         client.startsWith("@") ? person(reply.author) === person(client) : reply.author !== "You",
       )
@@ -221,7 +423,7 @@ export function exchange(
     );
   }
 
-  const { claim, ...rest } = thread;
+  const { claim } = thread;
 
   if (!claim || claim.client !== client || claim.id !== operation.claimId)
     return rejected("Claim expired or replaced");
@@ -229,12 +431,15 @@ export function exchange(
   if (Operation.guards.Release(operation))
     return releaseClaim(thread, time, "The agent released the question.");
 
-  const { body, source } = operation;
+  const reply = answer(operation, client, time, id);
 
-  const reply = { author: client, body, time };
+  if (Operation.guards.Draft(operation)) {
+    const expires = claim.reviewing ? claim.expires : time + 86_400_000;
 
-  return {
-    ...rest,
-    replies: [...rest.replies, source ? { ...reply, source } : reply],
-  };
+    return { ...thread, claim: { ...claim, reviewing: true, draft: reply, expires } };
+  }
+
+  if (claim.reviewing) return rejected("Review the pending draft");
+
+  return contribute(thread, reply);
 }

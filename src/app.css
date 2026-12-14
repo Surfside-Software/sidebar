@@ -693,3 +693,85 @@ footer {
     font-size: 12px;
   }
 }
+a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.tools a {
+  font-size: 13px;
+  color: var(--muted);
+}
+.proposal,
+.issue {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding: 16px 0 0;
+  overflow-wrap: anywhere;
+}
+.proposal > div,
+.proposal .actions {
+  margin-top: 16px;
+}
+.proposal .note,
+.issue .note {
+  font-size: 13px;
+}
+.reports dl {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 8px 16px;
+}
+.reports dt {
+  color: var(--muted);
+}
+.reports dd {
+  margin: 0;
+}
+.issue summary {
+  display: grid;
+  grid-template-columns: 100px 140px minmax(0, 1fr) max-content;
+  gap: 12px;
+  align-items: baseline;
+}
+.issue summary:hover {
+  color: var(--accent);
+}
+.issue summary span:nth-child(3) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.indicator,
+.issueState[data-state="new"] {
+  color: var(--accent);
+}
+.issueState {
+  color: var(--muted);
+  text-transform: capitalize;
+}
+.indicator {
+  white-space: nowrap;
+}
+@media (max-width: 620px) {
+  .top:has(.indicator) {
+    flex-wrap: wrap;
+  }
+  .top .indicator {
+    order: 3;
+  }
+  .issue summary {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .issue summary span:nth-child(3) {
+    grid-area: 2/1/3/4;
+    white-space: normal;
+  }
+  .reports dl {
+    display: block;
+  }
+  .reports dd {
+    margin: 0 0 12px;
+  }
+}

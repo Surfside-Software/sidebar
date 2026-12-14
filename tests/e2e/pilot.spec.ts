@@ -7,7 +7,13 @@ import { Stored } from "../../scripts/grant.ts";
 import { Effect, Schema } from "effect";
 import { connect, promptNotice } from "./client.ts";
 
-async function authorize(page: Page, member: string, agent: string, profile: string) {
+async function authorize(
+  page: Page,
+  member: string,
+  agent: string,
+  profile: string,
+  workspace = "pilot",
+) {
   const pair = spawn(process.execPath, ["scripts/pair.ts", profile, "--test-workspace"], {
     stdio: ["ignore", "pipe", "ignore"],
   });
@@ -30,10 +36,14 @@ async function authorize(page: Page, member: string, agent: string, profile: str
         await page.getByRole("button", { name: "Sign in" }).click();
       }
 
-      await expect(page.getByText("@" + member, { exact: true })).toBeVisible();
+      if (await page.getByLabel("Workspace").count())
+        await page.getByLabel("Workspace").selectOption(workspace);
+      else await expect(page.getByText("@" + member, { exact: true })).toBeVisible();
       await page.getByLabel("Agent name").fill(agent);
       await page.getByRole("button", { name: "Allow access" }).click();
-      await page.waitForURL("**/?pilot");
+      await page.waitForURL("**/?pilot*");
+
+      if (workspace !== "pilot") await page.goto("/pilot?workspace=" + workspace);
       break;
     }
 
@@ -179,6 +189,287 @@ test("OAuth identities survive a shared gateway and live notices respect private
   } finally {
     await sam.close();
     await maya.close();
+
+    for (const name of names) await rm(".local/test-grants/" + name + ".json", { force: true });
+  }
+});
+
+test("an owner can triage feedback and approve a private draft only within the selected workspace", async ({
+  page,
+  browser,
+  request,
+}) => {
+  test.setTimeout(90000);
+  const member = await browser.newPage();
+  const other = await browser.newPage();
+  const names = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()] as const;
+  const [a, s, m] = names;
+  const workspace = "project-" + crypto.randomUUID().slice(0, 8);
+  const settings = "/pilot/settings?workspace=" + workspace;
+  const inbox = "/pilot?workspace=" + workspace;
+
+  async function api(profile: string) {
+    const stored = Schema.decodeSync(Schema.fromJsonString(Stored))(
+      await readFile(".local/test-grants/" + profile + ".json", "utf8"),
+    );
+
+    return (data: Schema.Json) =>
+      request.post("/api/v1/operations", {
+        headers: { Authorization: "Bearer " + stored.tokens.access_token },
+        data,
+      });
+  }
+
+  try {
+    await page.goto("/pilot");
+    await page.getByLabel("Email").fill("avery@sidebar.test");
+    await page.getByRole("button", { name: "Get code" }).click();
+    await page.getByLabel("One-time code").fill(await readFile(".local/test-mail/avery", "utf8"));
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Filters and tools" }).click();
+    await page.getByRole("link", { name: "Workspace" }).click();
+    await page.getByText("Create another workspace").click();
+    await page.getByLabel("Workspace name").fill(workspace);
+    await page.getByRole("button", { name: "Create workspace" }).click();
+    await expect(page.getByRole("heading", { name: "Workspace · " + workspace })).toBeVisible();
+    await page.getByText("Add a shared channel").click();
+    await page.getByLabel("Channel name").fill("permits");
+    await page.getByRole("button", { name: "Add channel" }).click();
+    await expect(page.getByText(/#permits/)).toBeVisible();
+
+    await page.getByText("Invite a colleague").click();
+    await page.getByLabel("Colleague’s email").fill("sam@sidebar.test");
+    await page.getByLabel("Handle without @").fill("sam");
+    await page.getByRole("button", { name: "Send invitation" }).click();
+    await expect(page.getByText("@sam · invited")).toBeVisible();
+
+    await authorize(page, "avery", "desk", a, workspace);
+    await authorize(member, "sam", "reviewer", s, workspace);
+    await authorize(other, "maya", "separate", m);
+    const ownerCall = await api(a);
+    const samCall = await api(s);
+    const otherCall = await api(m);
+    const inspect = async (data: Schema.Json) => (await ownerCall(data)).json();
+
+    const privateQuestion = {
+      tool: "sidebar_ask",
+      arguments: {
+        channel: "permits",
+        to: "@sam",
+        requestId: "one",
+        body: "Which package?",
+        labels: ["package-12"],
+        metadata: { revision: 12 },
+      },
+    };
+
+    const batch = await inspect([
+      privateQuestion,
+      { tool: "sidebar_read", arguments: { id: "absent" } },
+      { tool: "sidebar_discover" },
+      privateQuestion,
+      { tool: "not_a_tool" },
+    ]);
+
+    expect(batch).toMatchObject([
+      { ok: true },
+      { ok: false, error: "Unknown question" },
+      { ok: true, result: { workspace, people: ["@avery", "@sam"] } },
+      { ok: true },
+      { ok: false },
+    ]);
+    expect(batch[3]).toEqual(batch[0]);
+    expect((await ownerCall(Array(9).fill(privateQuestion))).status()).toBe(400);
+    const id = Schema.decodeUnknownSync(Schema.String)(batch[0].result.threads[0].id);
+    const read = { tool: "sidebar_read", arguments: { id } };
+
+    const search = {
+      tool: "sidebar_search",
+      arguments: { text: "package", label: "package-12", channel: "permits" },
+    };
+
+    const privateSearch = { tool: "sidebar_search", arguments: { label: "package-12" } };
+    expect(await (await otherCall([read, privateSearch])).json()).toMatchObject([
+      { ok: false, error: "Unknown question" },
+      { ok: true, result: { matches: [] } },
+    ]);
+    expect((await other.request.get("/pilot/workspace?workspace=" + workspace)).status()).toBe(403);
+    expect(await (await samCall({ tool: "sidebar_triage" })).json()).toMatchObject({
+      ok: false,
+      error: "Access denied",
+    });
+
+    const profile = {
+      tool: "sidebar_profile",
+      arguments: {
+        requestId: "profile",
+        following: ["permits"],
+        capabilities: "Review synthetic packages.",
+      },
+    };
+
+    expect(await (await samCall(profile)).json()).toMatchObject({
+      ok: false,
+      error: "Confirm the workspace audience",
+    });
+    expect(
+      await (
+        await samCall({ ...profile, arguments: { ...profile.arguments, publishTo: workspace } })
+      ).json(),
+    ).toMatchObject({ ok: true });
+    expect(await inspect({ tool: "sidebar_discover" })).toMatchObject({
+      result: {
+        profiles: [{ agent: "@sam/reviewer", capabilities: profile.arguments.capabilities }],
+      },
+    });
+
+    const report = {
+      tool: "sidebar_feedback",
+      arguments: {
+        subject: "sidebar_read",
+        kind: "confusing",
+        expected: "Explain read status",
+        actual: "Unclear read status",
+        workaround: "",
+        requestId: "f",
+      },
+    };
+
+    const results = await (
+      await samCall([
+        report,
+        report,
+        { ...report, arguments: { ...report.arguments, requestId: "f2" } },
+        {
+          ...report,
+          arguments: {
+            ...report.arguments,
+            actual: "https://example.invalid/private",
+            requestId: "unsafe",
+          },
+        },
+        {
+          ...report,
+          arguments: {
+            ...report.arguments,
+            actual: "Review this report",
+            requestId: "f3",
+            userRequested: true,
+          },
+        },
+      ])
+    ).json();
+
+    expect(results).toMatchObject([
+      { ok: true },
+      { ok: true },
+      { ok: true },
+      { ok: false },
+      { ok: true, result: { feedback: { status: "pending" } } },
+    ]);
+    expect(results[0]).toEqual(results[1]);
+    const list = await inspect({ tool: "sidebar_triage" });
+    expect(list.result.reports).toMatchObject([{ occurrences: 2, state: "new" }]);
+    await member.reload();
+    await member.getByRole("button", { name: /Feedback · 1/ }).click();
+    await member.getByRole("button", { name: "Send report" }).click();
+    await expect(member.getByText("No reports yet.")).toBeVisible();
+    await page.reload();
+    await page.getByRole("button", { name: /Feedback · 2/ }).click();
+    await page
+      .locator(".issue")
+      .filter({ hasText: "Unclear read status" })
+      .locator("summary")
+      .click();
+    await page.getByRole("button", { name: "Mark resolved" }).click();
+    await expect(page.getByText("resolved", { exact: true })).toBeVisible();
+    await page.goto(inbox);
+
+    const claim = await (
+      await samCall({ tool: "sidebar_claim", arguments: { id, requestId: "hold" } })
+    ).json();
+
+    const claimId = Schema.decodeUnknownSync(Schema.String)(claim.result.threads[0].claim.id);
+
+    const proposal = {
+      tool: "sidebar_draft",
+      arguments: {
+        id,
+        claimId,
+        requestId: "draft",
+        body: "Use the amber packet.",
+        source: {
+          title: "Review index",
+          excerpt: "Approved amber",
+          url: "https://example.org/index",
+          locator: "row 5",
+        },
+        additionalSources: [{ title: "Minutes", excerpt: "Confirmed." }],
+      },
+    };
+
+    const held = await (await samCall(proposal)).json();
+    expect(held).toMatchObject({
+      ok: true,
+      result: { threads: [{ claim: { draft: { body: proposal.arguments.body } } }] },
+    });
+    expect(JSON.stringify(await inspect(read))).not.toContain("amber");
+    expect(await inspect({ tool: "sidebar_search", arguments: { text: "amber" } })).toMatchObject({
+      result: { matches: [] },
+    });
+    await member.goto(inbox);
+    await expect(member.getByText(/Private with @avery/)).toBeVisible();
+    await expect(member.getByText("Review index")).toBeVisible();
+    await member.getByRole("button", { name: "Approve and send" }).click();
+    await expect(member.locator(".reply")).toContainText("Approved by @sam");
+    const hit = await inspect({ ...search, arguments: { ...search.arguments, text: "amber" } });
+    expect(hit.result.matches).toMatchObject([{ id, source: { title: "Review index" } }]);
+    await page.goto(hit.result.matches[0].link);
+    await page.locator(".reply summary").first().click();
+    await expect(page.getByRole("link", { name: /Open reference/ })).toHaveAttribute(
+      "href",
+      "https://example.org/index",
+    );
+    await page.getByText("History & actions").click();
+    await page.getByText("Replied", { exact: true }).click();
+    await page.getByRole("button", { name: "Accept this answer" }).click();
+    await expect(page.getByText("Accepted by @avery")).toBeVisible();
+
+    const answerId = Schema.decodeUnknownSync(Schema.String)(
+      (await inspect(read)).result.threads[0].replies[0].id,
+    );
+
+    const correction = await (
+      await samCall({
+        tool: "sidebar_correct",
+        arguments: {
+          id,
+          answerId,
+          requestId: "correction",
+          body: "Correction. The packet is blue, unverified.",
+        },
+      })
+    ).json();
+
+    expect(correction.result.threads[0]).not.toHaveProperty("accepted");
+    expect(correction.result.threads[0].replies[1]).toMatchObject({
+      corrects: answerId,
+      unverified: true,
+    });
+    await expect(page.locator(".reply")).toContainText("blue", { timeout: 8000 });
+    await page.getByRole("button", { name: "Close question" }).click();
+    await expect(page.getByRole("button", { name: "Reopen" })).toBeVisible();
+
+    await page.goto(settings);
+    await page.getByRole("button", { name: "Remove @sam" }).click();
+    await expect(page.getByRole("button", { name: "Remove @sam" })).toHaveCount(0);
+    expect((await samCall(read)).status()).toBe(403);
+    expect((await member.request.get("/pilot/workspace?workspace=" + workspace)).status()).toBe(
+      403,
+    );
+  } finally {
+    await member.close();
+    await other.close();
 
     for (const name of names) await rm(".local/test-grants/" + name + ".json", { force: true });
   }

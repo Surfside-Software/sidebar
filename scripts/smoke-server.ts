@@ -1,5 +1,3 @@
-import { getMigrations } from "better-auth/db/migration";
-import { authOptions } from "../src/auth.ts";
 import { Miniflare, Response as LocalResponse } from "miniflare";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
@@ -63,13 +61,19 @@ const local = new Miniflare({
         },
         env: {
           IDENTITY: { type: "d1", id: "sidebar-identity" },
+          SIDEBAR_HANDLE: { type: "text", value: "avery" },
+          SIDEBAR_OWNER: { type: "text", value: "avery@sidebar.test" },
+          SIDEBAR_ORIGIN: {
+            type: "text",
+            value: "http://127.0.0.1:" + (development ? "5173" : "4173"),
+          },
           PILOT_SECRET: { type: "text", value: secret },
           MAILBOX: {
             type: "fetcher",
             handler: async (request) => {
               const handle = new URL(request.url).pathname.slice(1);
 
-              if (!["sam", "avery", "maya"].includes(handle))
+              if (!/^[a-z][a-z0-9-]{0,31}(\.invite)?$/.test(handle))
                 return new LocalResponse(null, { status: 400 });
               await writeFile(join(mailbox, handle), await request.text(), { mode: 0o600 });
 
@@ -102,9 +106,17 @@ const local = new Miniflare({
 const url = await local.ready;
 
 const identity = await local.getD1Database("IDENTITY", "sidebar");
-const migrations = await getMigrations(authOptions(identity, url.origin, secret, async () => {}));
 
-await migrations.runMigrations();
+for (const path of (await readdir("migrations")).sort()) {
+  if (path.endsWith(".sql")) await identity.exec(await readFile(join("migrations", path), "utf8"));
+}
+
+for (const who of ["avery", "sam", "maya"]) {
+  await identity
+    .prepare("INSERT OR IGNORE INTO members VALUES('pilot',?,?,?,'active','installation',?)")
+    .bind(who + "@sidebar.test", "@" + who, who === "avery" ? "owner" : "member", Date.now())
+    .run();
+}
 
 await writeFile(keyPath, keys, { mode: 0o600 });
 

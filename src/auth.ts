@@ -3,13 +3,7 @@ import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { createAuthEndpoint } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { Schema } from "effect";
-
-// These synthetic addresses are the entire invitation list for the loopback pilot.
-export const PilotEmail = Schema.Literals([
-  "avery@sidebar.test",
-  "sam@sidebar.test",
-  "maya@sidebar.test",
-]);
+import { Email } from "./directory.ts";
 
 export const scopes = ["sidebar", "offline_access"];
 
@@ -45,7 +39,7 @@ export function authOptions(
       emailOTP({
         storeOTP: "hashed",
         sendVerificationOTP: async ({ email, otp, type }) => {
-          if (type === "sign-in" && Schema.is(PilotEmail)(email)) await deliver(email, otp);
+          if (type === "sign-in" && Schema.is(Email)(email)) await deliver(email, otp);
         },
       }),
       provider,
@@ -78,9 +72,9 @@ export function authOptions(
                 return null;
               const user = await ctx.context.internalAdapter.findUserById(token.sub);
 
-              if (!user?.emailVerified || !Schema.is(PilotEmail)(user.email)) return null;
+              if (!user?.emailVerified || !Schema.is(Email)(user.email)) return null;
 
-              return { owner: user.email.split("@")[0] ?? "", clientId: token.client_id };
+              return { subject: token.sub, email: user.email, clientId: token.client_id };
             },
           ),
         },
@@ -89,16 +83,12 @@ export function authOptions(
   } satisfies BetterAuthOptions;
 }
 
-/** Development-only provider. The mail binding writes synthetic codes to a private local directory. */
-export function pilotAuth(database: D1Database, origin: string, secret: string, mailbox: Fetcher) {
-  return betterAuth(
-    authOptions(database, origin, secret, async (email, code) => {
-      const sent = await mailbox.fetch("https://mail.invalid/" + email.split("@")[0], {
-        method: "POST",
-        body: code,
-      });
-
-      if (!sent.ok) throw new Error("Local mailbox unavailable");
-    }),
-  );
+/** The same OAuth issuer and verified identities serve MCP and the inspector. */
+export function pilotAuth(
+  database: D1Database,
+  origin: string,
+  secret: string,
+  deliver: (email: string, code: string) => Promise<void>,
+) {
+  return betterAuth(authOptions(database, origin, secret, deliver));
 }

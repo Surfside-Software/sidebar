@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
-import { Snapshot, type SetAccess } from "./agents.ts";
-import { type Change, Thread } from "./inbox.ts";
+import { Snapshot, type InspectorAction } from "./agents.ts";
+import { type Change, Thread, Name, Id } from "./inbox.ts";
 
 class InboxUnavailable extends Schema.TaggedError<
   InboxUnavailable,
@@ -19,8 +19,19 @@ const request = (options: RequestInit, path = "/api/inbox") =>
       catch: () => new InboxUnavailable(),
     });
 
-    if (response.status === 401 && path === "/pilot/workspace") {
-      location.replace("/connect");
+    if (
+      (response.status === 401 || response.status === 403) &&
+      path.startsWith("/pilot/workspace")
+    ) {
+      const params = new URLSearchParams(location.search);
+      params.delete("pilot");
+      location.replace("/connect?" + params.toString());
+
+      return yield* Effect.never;
+    }
+
+    if (response.status === 404 && path === "/api/workspace") {
+      location.replace("/pilot");
 
       return yield* Effect.never;
     }
@@ -33,18 +44,33 @@ const request = (options: RequestInit, path = "/api/inbox") =>
     });
   });
 
-/** Read the inspector snapshot or change one local client's access. */
-export const workspace = (access?: typeof SetAccess.Type) =>
-  request(
-    access
-      ? {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(access),
-        }
-      : {},
-    globalThis.location?.search === "?pilot" ? "/pilot/workspace" : "/api/workspace",
-  ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Snapshot))));
+/** Keep every mutation bound to the workspace selected in this tab. */
+export const workspace = (access?: typeof InspectorAction.Type) =>
+  Effect.suspend(() => {
+    const params = new URLSearchParams(globalThis.location?.search);
+    const space = params.get("workspace");
+    const thread = params.get("thread");
+
+    const path = params.has("pilot")
+      ? "/pilot/workspace" + (Schema.is(Name)(space) ? "?workspace=" + space : "")
+      : "/api/workspace";
+
+    return request(
+      access
+        ? {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(access),
+          }
+        : {},
+      path,
+    ).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Snapshot))),
+      Effect.map((snapshot) =>
+        Schema.is(Id)(thread) ? { ...snapshot, selectedId: thread } : snapshot,
+      ),
+    );
+  });
 
 /** Return the updated thread after a successful write. */
 export const submit = (change: Change) =>

@@ -1,4 +1,4 @@
-import type { Thread } from "./inbox.ts";
+import type { Thread, History } from "./inbox.ts";
 
 /** Fixture owners represent simulated agents. Live messages name their MCP client directly. */
 export function clientFor(author: string) {
@@ -22,17 +22,15 @@ export interface TraceEvent {
   readonly time: number;
   readonly actor: string;
   readonly action:
+    | typeof History.Type
     | "Asked"
-    | "Queued"
-    | "Notified"
-    | "Claimed"
-    | "Released"
-    | "Expired"
+    | "Posted"
+    | "Commented"
     | "Replied"
-    | "Retrieved"
     | "Delivery failed"
     | "Closed"
     | "Reopened";
+  readonly additionalSources?: Message["additionalSources"];
   readonly detail: string;
   readonly source?: Message["source"];
 }
@@ -87,16 +85,21 @@ function sampleRoute(thread: Thread): ReadonlyArray<TraceEvent> {
 
 /** Chronological evidence for one exchange. Older rows may lack resolution times. */
 export function traceEvents(thread: Thread): ReadonlyArray<TraceEvent> {
-  const entry = (message: Message, action: "Asked" | "Replied"): TraceEvent => ({
+  const entry = (
+    message: Message,
+    action: "Asked" | "Replied" | "Posted" | "Commented",
+  ): TraceEvent => ({
     time: message.time,
     actor: message.author,
     action,
     detail: message.body,
     source: message.source,
+    additionalSources: message.additionalSources,
   });
 
   return [
-    entry(thread.question, "Asked"),
+    entry(thread.question, thread.update ? "Posted" : "Asked"),
+    ...(thread.comments ?? []).map((message) => entry(message, "Commented")),
     ...(thread.events ?? sampleRoute(thread)),
     ...thread.replies.map((message) => entry(message, "Replied")),
     ...(thread.resolutions ?? []).map((event): TraceEvent => ({
@@ -111,6 +114,12 @@ export function traceEvents(thread: Thread): ReadonlyArray<TraceEvent> {
 /** The first response does not close the question. */
 export function status(thread: Thread) {
   if (thread.closed) return "Closed";
+
+  if (thread.update) return "Update";
+
+  if (thread.clarification) return "Waiting";
+
+  if (thread.accepted) return "Accepted";
 
   return thread.replies.length ? "Answered" : "Waiting";
 }
@@ -144,6 +153,16 @@ export function delivery(thread: Thread) {
   const queued = events.find((event) => event.action === "Queued");
   const intervals: Interval[] = [];
 
+  if (thread.update)
+    return {
+      events,
+      intervals,
+      target: thread.to ?? null,
+      outcome: status(thread),
+      heading: thread.closed ? "Update closed." : "Update posted.",
+      note: "No answer requested.",
+    };
+
   if (reply) {
     const claim = events.findLast(
       (event) =>
@@ -174,7 +193,13 @@ export function delivery(thread: Thread) {
       events,
       intervals,
       target: reply.actor,
-      outcome: thread.closed ? "Closed" : latency + " to reply",
+      outcome: thread.closed
+        ? "Closed"
+        : thread.clarification
+          ? "Clarification"
+          : thread.accepted
+            ? "Accepted"
+            : latency + " to reply",
       heading:
         claim && queued && queued.time <= claim.time
           ? "The question waited " + elapsed(claim.time - queued.time) + " in the queue."
@@ -219,7 +244,7 @@ export function delivery(thread: Thread) {
     events,
     intervals,
     target: holder?.client ?? thread.to ?? null,
-    outcome: holder ? "Claimed" : status(thread),
+    outcome: holder?.reviewing ? "In review" : holder ? "Claimed" : status(thread),
     heading: thread.closed
       ? "Closed without a reply."
       : holder

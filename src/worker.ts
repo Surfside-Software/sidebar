@@ -1,3 +1,5 @@
+import { limits, WorkspaceName } from "./directory.ts";
+import { FeedbackQueue, FeedbackReview, Triage } from "./feedback.ts";
 import { DurableObject } from "cloudflare:workers";
 import { Option, Schema } from "effect";
 import type { WebsiteEnv } from "../alchemy.run.ts";
@@ -6,6 +8,10 @@ import {
   Connection,
   LocalKeys,
   Operation,
+  defaults,
+  Preferences,
+  Review,
+  Resolution,
   SetAccess,
   type AgentResult,
   type Notice,
@@ -19,13 +25,43 @@ import {
   releaseClaim,
   forAgent,
   person,
+  publicThread,
+  reviewDraft,
+  resolveQuestion,
   visibleTo,
 } from "./exchange.ts";
-import { channels, clients, Change, Address, Thread, type Client } from "./inbox.ts";
+import { findMatch, matchesStatus } from "./find.ts";
+import {
+  channels as defaultChannels,
+  clients,
+  Change,
+  Address,
+  Channel,
+  Person,
+  Thread,
+  type Client,
+} from "./inbox.ts";
+import { installation } from "./installation.ts";
 import { pilot } from "./pilot.ts";
 import { isSample, sampleThreads } from "./sample.ts";
 
+const Context = Schema.Struct({
+  space: WorkspaceName,
+  address: Person,
+  admin: Schema.Boolean,
+  people: Schema.Array(Person),
+  channels: Schema.Array(Channel),
+  origin: Schema.String,
+});
+
 const MemberRequest = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("remove"), owner: Person, target: Person }),
+  Schema.Struct({
+    kind: Schema.Literal("check"),
+    owner: Person,
+    clientId: Schema.String,
+    address: Address,
+  }),
   Schema.Struct({
     kind: Schema.Literal("grant"),
     owner: Address,
@@ -36,6 +72,10 @@ const MemberRequest = Schema.Union([
     kind: Schema.Literal("browser"),
     owner: Address,
     revoke: Schema.optionalKey(Address),
+    review: Schema.optionalKey(Review),
+    resolve: Schema.optionalKey(Resolution),
+    triage: Schema.optionalKey(Triage),
+    feedback: Schema.optionalKey(FeedbackReview),
   }),
   Schema.Struct({
     kind: Schema.Literal("agent"),
@@ -47,7 +87,9 @@ const MemberRequest = Schema.Union([
 
 export type MemberRequest = typeof MemberRequest.Type;
 
-const parseMember = Schema.decodeUnknownOption(Schema.fromJsonString(MemberRequest));
+const parseMember = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ context: Context, input: MemberRequest })),
+);
 
 const decodeThread = Schema.decodeUnknownSync(Schema.fromJsonString(Thread));
 const parseChange = Schema.decodeUnknownOption(Schema.fromJsonString(Change));
@@ -72,24 +114,17 @@ const decodeProgress = Schema.decodeUnknownSync(
 const denied = (message: typeof Reason.Type, status = 409) =>
   Response.json({ message }, { status });
 
-/** Only the successful claim call and its identical retry receive the claim ID. */
-function publicThread(thread: Thread): Thread {
-  const { claim, claims, ...rest } = thread;
-
-  const visible = claims
-    ? { ...rest, claims: claims.map(({ client, expires }) => ({ client, expires })) }
-    : rest;
-
-  return claim ? { ...visible, claim: { client: claim.client, expires: claim.expires } } : visible;
-}
+const parsePreferences = Schema.decodeUnknownSync(Schema.fromJsonString(Preferences));
 
 /** Separate SQLite stores for the local demo and the authenticated pilot. */
 export class Workspace extends DurableObject {
   private readonly sql = this.ctx.storage.sql;
+  private readonly queue: FeedbackQueue;
   private readonly keys: Option.Option<typeof LocalKeys.Type>;
 
   constructor(ctx: DurableObjectState, env: WebsiteEnv) {
     super(ctx, env);
+    this.queue = new FeedbackQueue(this.sql);
     this.keys = parseKeys("LOCAL_AGENT_KEYS" in env ? env.LOCAL_AGENT_KEYS : undefined);
     ctx.storage.transactionSync(() => {
       this.sql.exec(
@@ -113,8 +148,17 @@ export class Workspace extends DurableObject {
         "CREATE TABLE IF NOT EXISTS grants (owner TEXT, clientId TEXT, address TEXT UNIQUE, PRIMARY KEY (owner,clientId))",
       );
 
+      this.sql.exec(
+        "CREATE TABLE IF NOT EXISTS profiles (client TEXT PRIMARY KEY, settings TEXT NOT NULL)",
+      );
+
+      this.sql.exec(
+        "CREATE TABLE IF NOT EXISTS audit (actor TEXT, action TEXT, target TEXT, time INTEGER)",
+      );
+      this.sql.exec("CREATE TABLE IF NOT EXISTS usage (minute INTEGER PRIMARY KEY, count INTEGER)");
+
       if (
-        ctx.id.name !== "pilot" &&
+        ctx.id.name === "demo" &&
         this.sql.exec("SELECT id FROM threads LIMIT 1").toArray().length === 0
       ) {
         for (const thread of sampleThreads(Date.now()).toReversed()) this.save(thread);
@@ -156,6 +200,12 @@ export class Workspace extends DurableObject {
       .map((row) => decodeConnection({ ...row, enabled: row.enabled === 1 }));
   }
 
+  private preferences(client: Client) {
+    const [row] = this.sql.exec("SELECT settings FROM profiles WHERE client=?", client).toArray();
+
+    return row ? parsePreferences(row.settings) : defaults;
+  }
+
   private progress(client: Client, id: string) {
     const [row] = this.sql
       .exec(
@@ -184,28 +234,95 @@ export class Workspace extends DurableObject {
     const threads = this.threads(Date.now());
 
     return Response.json({
+      reports: this.queue.list(),
+      pendingFeedback: this.queue.pending("demo"),
       connections,
       threads: connections.length ? threads.filter((thread) => !isSample(thread.id)) : threads,
     });
   }
 
-  private member(input: MemberRequest, now: number) {
+  private member(input: MemberRequest, now: number, context: typeof Context.Type) {
     const { owner } = input;
+    const { admin, space, people, channels } = context;
+
+    if (space !== this.ctx.id.name || owner !== context.address || !people.includes(owner))
+      return denied("Access denied", 403);
+
+    if (input.kind === "remove") {
+      if (!admin || input.target === owner) return denied("Access denied", 403);
+
+      for (const row of this.connections()) {
+        if (person(row.client) === input.target && row.enabled) this.revoke(row.client, now);
+      }
+
+      this.sql.exec("INSERT INTO audit VALUES(?,?,?,?)", owner, "removed", input.target, now);
+
+      return Response.json({ ok: true });
+    }
+
+    const minute = Math.floor(now / 60000);
+    this.sql.exec("DELETE FROM usage WHERE minute!=?", minute);
+
+    const [usage] = this.sql
+      .exec(
+        "INSERT INTO usage VALUES(?,1) ON CONFLICT(minute) DO UPDATE SET count=count+1 RETURNING count",
+        minute,
+      )
+      .toArray();
+
+    if (Number(usage?.count) > limits.actionsPerMinute && input.kind !== "browser")
+      return denied("Workspace limit reached", 429);
 
     if (input.kind === "browser") {
+      if (input.triage && !admin) return denied("Access denied", 403);
+
+      if (input.triage && !this.queue.change(input.triage)) return denied("Report changed");
+
+      if (input.feedback && !this.queue.review(owner, input.feedback, now))
+        return denied("Report changed");
+
       if (input.revoke) {
         const address = input.revoke;
 
         if (person(address) !== owner) return denied("Access denied", 403);
         this.revoke(address, now);
+        this.sql.exec("INSERT INTO audit VALUES(?,?,?,?)", owner, "revoked", address, now);
+      }
+
+      const action = input.review ?? input.resolve;
+
+      if (action) {
+        const item = this.thread(action.id);
+
+        if (!item || !visibleTo(item, owner)) return denied("Unknown question", 404);
+        const thread = forAgent(item, owner, now);
+
+        const next =
+          "decision" in action
+            ? reviewDraft(owner, thread, action, now)
+            : resolveQuestion(owner, action, thread, now);
+
+        if (next instanceof AgentError) return denied(next.message);
+        this.save(next);
       }
 
       return Response.json({
         owner,
-        connections: this.connections().filter((entry) => person(entry.client) === owner),
-        threads: this.records()
-          .filter((item) => !isSample(item.id) && visibleTo(item, owner))
-          .map((item) => publicThread(forAgent(item, owner, now))),
+        workspace: space,
+        channels,
+        admin,
+        reports: admin ? this.queue.list() : undefined,
+        pendingFeedback: this.queue.pending(owner),
+        connections: this.connections().flatMap((entry) =>
+          person(entry.client) === owner
+            ? [{ ...entry, preferences: this.preferences(entry.client) }]
+            : [],
+        ),
+        threads: this.records().flatMap((item) =>
+          !isSample(item.id) && visibleTo(item, owner)
+            ? [publicThread(forAgent(item, owner, now), owner)]
+            : [],
+        ),
       });
     }
 
@@ -213,15 +330,29 @@ export class Workspace extends DurableObject {
       .exec("SELECT address FROM grants WHERE owner=? AND clientId=?", owner, input.clientId)
       .toArray();
 
+    if (input.kind === "check") {
+      if (
+        grant ||
+        this.sql.exec("SELECT 1 FROM grants WHERE address=?", input.address).toArray().length
+      )
+        return denied("Invalid request");
+
+      return Response.json({ ok: true });
+    }
+
     if (input.kind === "grant") {
       if (person(input.address) !== owner || (grant && grant.address !== input.address))
         return denied("Access denied", 403);
 
       if (!grant) {
+        if (this.connections().length >= limits.grants)
+          return denied("Workspace limit reached", 429);
+
         if (this.sql.exec("SELECT 1 FROM grants WHERE address=?", input.address).toArray().length)
           return denied("Invalid request");
         this.sql.exec("INSERT INTO grants VALUES (?,?,?)", owner, input.clientId, input.address);
         this.sql.exec("INSERT INTO connections (client,lastSeen) VALUES (?,?)", input.address, now);
+        this.sql.exec("INSERT INTO audit VALUES(?,?,?,?)", owner, "granted", input.address, now);
       }
 
       return Response.json({ ok: true });
@@ -229,10 +360,12 @@ export class Workspace extends DurableObject {
 
     if (!grant || !Schema.is(Address)(grant.address)) return denied("Access denied", 403);
 
-    return this.agent(grant.address, input.operation, now);
+    return this.agent(grant.address, input.operation, now, context);
   }
 
-  private agent(client: Client, op: Operation, now: number) {
+  private agent(client: Client, op: Operation, now: number, context?: typeof Context.Type) {
+    const admin = context?.admin ?? true;
+    const channels = context?.channels ?? defaultChannels;
     this.sql.exec(
       "INSERT INTO connections (client,lastSeen) VALUES (?,?) ON CONFLICT(client) DO UPDATE SET lastSeen=excluded.lastSeen WHERE enabled=1",
       client,
@@ -240,12 +373,15 @@ export class Workspace extends DurableObject {
     );
 
     const agents = this.connections()
-      .filter((row) => row.enabled)
+      .filter((row) => row.enabled && (!context || context.people.includes(person(row.client))))
       .map((row) => row.client);
 
     if (!agents.includes(client)) return denied("Access denied", 403);
 
-    const result = (threads: ReadonlyArray<Thread>): typeof AgentResult.Type => ({
+    const workspace = this.ctx.id.name ?? "demo";
+
+    const result = (threads: ReadonlyArray<Thread>): AgentResult => ({
+      workspace,
       client,
       channels,
       agents,
@@ -254,14 +390,39 @@ export class Workspace extends DurableObject {
 
     if (Operation.guards.Connect(op)) return Response.json(result([]));
 
+    if (Operation.guards.Discover(op)) {
+      return Response.json({
+        ...result([]),
+        people: context?.people ?? [
+          ...new Set(agents.flatMap((agent) => (agent.startsWith("@") ? [person(agent)] : []))),
+        ],
+        preferences: this.preferences(client),
+        profiles: agents.flatMap((agent) => {
+          const { capabilities } = this.preferences(agent);
+
+          return capabilities && agent.startsWith("@") ? [{ agent, capabilities }] : [];
+        }),
+      });
+    }
+
     if (Operation.guards.Notices(op)) {
+      const { notices: enabled, following } = this.preferences(client);
+
+      if (!enabled) return Response.json([]);
       // The transaction serializes simultaneous prompt hooks. Serve older work first.
       const notices: Notice[] = [];
 
       for (const row of this.records().reverse()) {
         if (isSample(row.id) || !visibleTo(row, client)) continue;
         const thread = forAgent(row, client, now);
-        const pending = noticeFor(client, thread, now, this.progress(client, row.id));
+
+        const pending = noticeFor(
+          client,
+          thread,
+          now,
+          this.progress(client, row.id),
+          following.includes(thread.channel),
+        );
 
         if (!pending) continue;
 
@@ -285,24 +446,66 @@ export class Workspace extends DurableObject {
       return Response.json(notices);
     }
 
-    if (Operation.guards.Inbox(op)) {
-      const rows = this.records().flatMap((thread) =>
-        !isSample(thread.id) &&
-        visibleTo(thread, client) &&
-        (!op.channel || thread.channel === op.channel)
-          ? [publicThread(forAgent(thread, client, now))]
-          : [],
-      );
+    if ("channel" in op && op.channel && !channels.some((channel) => channel === op.channel))
+      return denied("Unknown channel");
 
-      return Response.json(result(rows));
+    if (Operation.guards.Inbox(op) || Operation.guards.Search(op)) {
+      const offset = op.offset ?? 0;
+      const limit = op.limit ?? 20;
+      const threads: Thread[] = [];
+      const matches = [];
+      let count = 0;
+
+      for (const row of this.records()) {
+        if (isSample(row.id) || !visibleTo(row, client)) continue;
+        const seen = op.status === "unread" ? (this.progress(client, row.id)?.seen ?? -1) : -1;
+
+        if (!matchesStatus(row, op, client, seen)) continue;
+        const thread = publicThread(forAgent(row, client, now), client);
+
+        if (Operation.guards.Search(op)) {
+          const match = findMatch(
+            thread,
+            op,
+            context
+              ? context.origin + "/pilot?workspace=" + workspace + "&thread=" + thread.id
+              : "/?thread=" + thread.id,
+          );
+
+          if (!match || count++ < offset) continue;
+
+          if (matches.length === limit)
+            return Response.json({ ...result([]), matches, nextOffset: offset + limit });
+          matches.push(match);
+        } else {
+          if (count++ < offset) continue;
+
+          if (threads.length === limit)
+            return Response.json({ ...result(threads), nextOffset: offset + limit });
+          threads.push(thread);
+        }
+      }
+
+      return Response.json(
+        Operation.guards.Search(op) ? { ...result([]), matches } : result(threads),
+      );
     }
 
-    if ("requestId" in op) {
+    if (Operation.guards.Triage(op) && !admin) return denied("Access denied", 403);
+
+    const requestId =
+      "requestId" in op
+        ? op.requestId
+        : Operation.guards.Triage(op)
+          ? op.change?.requestId
+          : undefined;
+
+    if (requestId) {
       const [previous] = this.sql
         .exec(
           "SELECT operation,response FROM receipts WHERE client=? AND requestId=?",
           client,
-          op.requestId,
+          requestId,
         )
         .toArray();
 
@@ -314,9 +517,70 @@ export class Workspace extends DurableObject {
           : denied("Request ID reused with different input");
     }
 
+    if (requestId && this.sql.databaseSize >= limits.storage && !Operation.guards.Release(op))
+      return denied("Workspace limit reached", 429);
+
+    const respond = (response: AgentResult) => {
+      if (requestId)
+        this.sql.exec(
+          "INSERT INTO receipts VALUES (?,?,?,?)",
+          client,
+          requestId,
+          JSON.stringify(op),
+          JSON.stringify(response),
+        );
+
+      return Response.json(response);
+    };
+
+    if (Operation.guards.Feedback(op)) {
+      const reporter = client.startsWith("@") ? person(client) : "demo";
+
+      if (op.userRequested && this.queue.pending(reporter).length >= 10)
+        return denied("Workspace limit reached", 429);
+
+      return respond({
+        ...result([]),
+        feedback: this.queue.submit(reporter, op, !!op.userRequested, now),
+      });
+    }
+
+    if (Operation.guards.Triage(op)) {
+      if (op.change && !this.queue.change(op.change)) return denied("Report changed");
+
+      return respond({ ...result([]), reports: this.queue.list() });
+    }
+
+    if (Operation.guards.Profile(op)) {
+      if (op.capabilities !== undefined && op.publishTo !== workspace)
+        return denied("Confirm the workspace audience");
+
+      if (op.following?.some((channel) => !channels.some((name) => name === channel)))
+        return denied("Unknown channel");
+      const prior = this.preferences(client);
+
+      const preferences = {
+        capabilities: op.capabilities ?? prior.capabilities,
+        following: op.following ?? prior.following,
+        notices: op.notices ?? prior.notices,
+      };
+
+      this.sql.exec(
+        "INSERT OR REPLACE INTO profiles VALUES (?,?)",
+        client,
+        JSON.stringify(preferences),
+      );
+
+      if (!preferences.notices)
+        this.sql.exec("UPDATE progress SET retryAt=0 WHERE agent=?", client);
+
+      return respond({ ...result([]), preferences });
+    }
+
     if (
-      Operation.guards.Ask(op) &&
+      (Operation.guards.Ask(op) || Operation.guards.Post(op)) &&
       op.to &&
+      !context?.people.includes(op.to) &&
       !agents.some((agent) => agent === op.to || person(agent) === op.to)
     )
       return denied("Recipient unavailable");
@@ -329,6 +593,8 @@ export class Workspace extends DurableObject {
 
     if (updated instanceof AgentError) return denied(updated.message);
 
+    if (JSON.stringify(updated).length > 125000) return denied("Workspace limit reached", 429);
+
     if (Operation.guards.Read(op))
       this.sql.exec(
         `INSERT INTO progress(owner,thread,seen) VALUES (?,?,?)
@@ -340,22 +606,7 @@ export class Workspace extends DurableObject {
 
     if (updated !== existing) this.save(updated);
 
-    const response = result([
-      Operation.guards.Claim(op) && updated.claim
-        ? { ...publicThread(updated), claim: updated.claim }
-        : publicThread(updated),
-    ]);
-
-    if ("requestId" in op)
-      this.sql.exec(
-        "INSERT INTO receipts VALUES (?,?,?,?)",
-        client,
-        op.requestId,
-        JSON.stringify(op),
-        JSON.stringify(response),
-      );
-
-    return Response.json(response);
+    return respond(result([publicThread(updated, client, Operation.guards.Claim(op))]));
   }
 
   override async fetch(request: Request) {
@@ -379,7 +630,9 @@ export class Workspace extends DurableObject {
 
       if (Option.isNone(input)) return denied("Invalid request", 400);
 
-      return this.ctx.storage.transactionSync(() => this.member(input.value, time));
+      return this.ctx.storage.transactionSync(() =>
+        this.member(input.value.input, time, input.value.context),
+      );
     }
 
     if (path === "/api/agent") {
@@ -398,6 +651,19 @@ export class Workspace extends DurableObject {
     }
 
     if (path === "/api/workspace") {
+      const approval = Schema.decodeOption(Schema.fromJsonString(FeedbackReview))(body);
+      const triage = Schema.decodeOption(Schema.fromJsonString(Triage))(body);
+
+      if (Option.isSome(approval)) {
+        const ok = this.ctx.storage.transactionSync(() =>
+          this.queue.review("demo", approval.value, time),
+        );
+
+        return ok ? this.snapshot() : denied("Report changed");
+      }
+
+      if (Option.isSome(triage))
+        return this.queue.change(triage.value) ? this.snapshot() : denied("Report changed");
       const access = parseAccess(body);
 
       if (Option.isNone(access)) return denied("Invalid request", 400);
@@ -449,21 +715,68 @@ export class Workspace extends DurableObject {
   }
 }
 
+/** Serve authenticated surfaces only on the configured installation origin. */
+async function handle(request: Request, env: WebsiteEnv) {
+  const url = new URL(request.url);
+  const config = installation(env, url);
+
+  if (!config) return new Response(null, { status: 404 });
+  const origin = request.headers.get("Origin");
+
+  if (origin && origin !== url.origin) return new Response(null, { status: 403 });
+
+  if (Number(request.headers.get("content-length") ?? 0) > 131072)
+    return new Response(null, { status: 413 });
+
+  if (request.body && !request.headers.has("content-length")) {
+    const reader = request.body.getReader();
+    const bytes = new Uint8Array(131072);
+    let length = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) break;
+
+      if (length + value.length > bytes.byteLength) {
+        await reader.cancel();
+
+        return new Response(null, { status: 413 });
+      }
+
+      bytes.set(value, length);
+      length += value.length;
+    }
+
+    request = new Request(url, {
+      method: request.method,
+      headers: request.headers,
+      body: bytes.subarray(0, length),
+    });
+  }
+
+  const spaces: DurableObjectNamespace = env.WORKSPACES;
+
+  if (["/api/inbox", "/api/workspace", "/api/agent"].includes(url.pathname))
+    return config.local
+      ? spaces.getByName("demo").fetch(request)
+      : new Response(null, { status: 404 });
+
+  return pilot(request, env, config);
+}
+
 export default {
   async fetch(request: Request, env: WebsiteEnv) {
-    const url = new URL(request.url);
+    try {
+      const response = await handle(request, env);
+      const output = new Response(response.body, response);
+      output.headers.set("Cache-Control", "no-store");
+      output.headers.set("Referrer-Policy", "same-origin");
+      output.headers.set("X-Content-Type-Options", "nosniff");
 
-    if (env.APP_STAGE !== "development") return new Response(null, { status: 404 });
-
-    const origin = request.headers.get("Origin");
-
-    if (!["127.0.0.1", "localhost"].includes(url.hostname) || (origin && origin !== url.origin))
-      return new Response(null, { status: 403 });
-    const spaces: DurableObjectNamespace = env.WORKSPACES;
-
-    if (["/api/inbox", "/api/workspace", "/api/agent"].includes(url.pathname))
-      return spaces.getByName("demo").fetch(request);
-
-    return pilot(request, env, spaces.getByName("pilot"));
+      return output;
+    } catch {
+      return new Response(null, { status: 503, headers: { "Retry-After": "5" } });
+    }
   },
 };

@@ -2,17 +2,18 @@ import { Effect, Layer, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { Button } from "effect/ui/kit";
-import { SetAccess, Snapshot } from "./agents.ts";
+import { InspectorAction, Snapshot } from "./agents.ts";
 import { isSample } from "./sample.ts";
 import { RequestRejected, submit, workspace } from "./api.ts";
 import { icon } from "./icons.ts";
-import { channels, Change, Thread } from "./inbox.ts";
+import { type Message, channels, Change, Thread, Channel } from "./inbox.ts";
 import { clientFor, delivery, elapsed, status, traceEvents, type Interval } from "./trace.ts";
 
-const View = Schema.Literals(["Inspector", "Traces", "Connections"]);
-const filters = ["All", "Waiting", "Failed", "Answered", "Closed"] as const;
+const View = Schema.Literals(["Inspector", "Traces", "Connections", "Feedback"]);
+const filters = ["All", "Waiting", "Failed", "Answered", "Accepted", "Update", "Closed"] as const;
 const Filter = Schema.Literals(filters);
-const Channel = Schema.Literals(channels);
+
+const DemoChannel = Schema.Literals(channels);
 
 const Model = Schema.Struct({
   ...Snapshot.fields,
@@ -27,7 +28,7 @@ const Model = Schema.Struct({
   eventIndex: Schema.NullOr(Schema.Int),
   drafts: Schema.Record(Schema.String, Schema.String),
   asking: Schema.Boolean,
-  destination: Channel,
+  destination: DemoChannel,
   question: Schema.String,
   error: Schema.NullOr(Schema.String),
   tools: Schema.Boolean,
@@ -53,6 +54,21 @@ export function visibleThreads(model: Pick<Model, "threads" | "filter" | "channe
       "#" + thread.channel,
       status(thread),
       thread.id,
+      thread.to,
+      ...[thread.question, ...thread.replies, ...(thread.comments ?? [])].flatMap((m) => [
+        ...(m.labels ?? []),
+        ...Object.values(m.metadata ?? {}),
+        m.source?.locator,
+        m.source?.revision,
+        m.source?.date,
+        ...(m.additionalSources ?? []).flatMap((s) => [
+          s.title,
+          s.excerpt,
+          s.locator,
+          s.revision,
+          s.date,
+        ]),
+      ]),
       ...traceEvents(thread).flatMap((event) => [
         event.actor,
         event.actor === "Sidebar" ? "" : clientFor(event.actor),
@@ -70,7 +86,7 @@ export function visibleThreads(model: Pick<Model, "threads" | "filter" | "channe
 }
 
 const Msg = UiSchema.TaggedEnum({
-  ChangedAccess: { access: SetAccess },
+  Acted: { access: InspectorAction },
   Refreshed: { snapshot: Snapshot },
   Offline: {},
   PickedView: { view: View },
@@ -83,7 +99,7 @@ const Msg = UiSchema.TaggedEnum({
   PickedThread: { id: Schema.String, eventIndex: Schema.NullOr(Schema.Int) },
   WentBack: {},
   StartedQuestion: {},
-  PickedChannel: { channel: Channel },
+  PickedChannel: { channel: DemoChannel },
   EditedQuestion: { value: Schema.String },
   EditedReply: { id: Schema.String, value: Schema.String },
   Submitted: { change: Change },
@@ -114,7 +130,7 @@ class Save extends Command.Service<Save>()("sidebar/Save", {
 }
 
 class Access extends Command.Service<Access>()("sidebar/Access", {
-  args: { access: SetAccess },
+  args: { access: InspectorAction },
   success: Msg,
 }) {
   static readonly layer = this.toLayer(
@@ -122,8 +138,13 @@ class Access extends Command.Service<Access>()("sidebar/Access", {
       workspace(access).pipe(
         Effect.match({
           onSuccess: (snapshot) => Msg.Refreshed({ snapshot }),
-          onFailure: () =>
-            Msg.Failed({ reason: "Couldn’t update access. Check the local server." }),
+          onFailure: (error) =>
+            Msg.Failed({
+              reason:
+                error instanceof RequestRejected && error.status === 409
+                  ? "This item changed. Check the latest version before trying again."
+                  : "Couldn’t save. Check the connection and try again.",
+            }),
         }),
       ),
     ),
@@ -178,9 +199,15 @@ function navigation(h: H, model: Model) {
     h.span
       .class("local")
       .children(model.owner ?? (model.connections.length ? "Local" : "Local demo")),
+    model.view === "Inspector" &&
+      !model.asking &&
+      feedbackCount(model) > 0 &&
+      Button(h, { onPress: Msg.PickedView({ view: "Feedback" }) })
+        .class("indicator")
+        .children("Feedback · " + feedbackCount(model)),
     model.asking
       ? null
-      : model.view === "Connections"
+      : model.view === "Connections" || model.view === "Feedback"
         ? Button(h, { onPress: Msg.PickedView({ view: "Inspector" }) }).children(
             "Back to inspector",
           )
@@ -193,6 +220,7 @@ function navigation(h: H, model: Model) {
           ),
     !model.asking &&
       model.view !== "Connections" &&
+      model.view !== "Feedback" &&
       Button(h, { onPress: Msg.ToggledTools() })
         .class("toolsButton")
         .attrs({
@@ -221,7 +249,7 @@ function tools(h: H, model: Model) {
                 .attr("value", "")
                 .selected(model.channel === null)
                 .children("All channels"),
-              channels.map((channel) =>
+              (model.channels ?? channels).map((channel) =>
                 h.option
                   .key(channel)
                   .attr("value", channel)
@@ -252,6 +280,11 @@ function tools(h: H, model: Model) {
     model.view === "Inspector" &&
       Button(h, { onPress: Msg.PickedView({ view: "Traces" }) }).children("Event log"),
     Button(h, { onPress: Msg.PickedView({ view: "Connections" }) }).children("Connections"),
+    model.reports || model.pendingFeedback?.length
+      ? Button(h, { onPress: Msg.PickedView({ view: "Feedback" }) }).children("Feedback")
+      : null,
+    model.owner &&
+      h.a.attr("href", "/pilot/settings?workspace=" + model.workspace).children("Workspace"),
     model.owner
       ? h.form
           .attrs({ method: "post", action: "/pilot/logout" })
@@ -368,14 +401,186 @@ function source(h: H, citation: Thread["question"]["source"]) {
     citation &&
     h.details
       .class("source")
-      .children(h.summary.children(citation.title), h.blockquote(citation.excerpt))
+      .children(
+        h.summary.children(citation.title),
+        h.blockquote.children(
+          citation.excerpt,
+          h.div
+            .class("note")
+            .children(
+              [citation.locator, citation.revision, citation.date].filter(Boolean).join(" · "),
+            ),
+          citation.url &&
+            h.a
+              .attrs({ href: citation.url, target: "_blank", rel: "noopener noreferrer" })
+              .children("Open reference ↗"),
+        ),
+      )
   );
+}
+
+function evidence(h: H, message: Message) {
+  return h.div.children(
+    h.p(message.body),
+    source(h, message.source),
+    message.additionalSources?.map((citation) => source(h, citation)),
+    message.unverified && h.span.class("note").children("Unverified"),
+    message.approvedBy && h.p.class("note").children("Approved by " + message.approvedBy),
+  );
+}
+
+function reviewControls(h: H, model: Model, thread: Thread) {
+  const owner = thread.question.author.split("/")[0];
+  const draft = thread.claim?.draft;
+  const draftId = draft?.id;
+  const audience = thread.to ? "Private with " + owner : "Everyone in #" + thread.channel;
+
+  if (!draft || !draftId) return null;
+
+  return h.section.class("proposal").children(
+    h.h3("Review " + draft.author + "’s draft"),
+    h.p
+      .class("note")
+      .children(audience, " · ", "Expires ", stamp(h, thread.claim?.expires ?? draft.time, true)),
+    evidence(h, draft),
+    h.div.class("actions").children(
+      Button(h, {
+        props: { disabled: model.saving },
+        onPress: Msg.Acted({ access: { id: thread.id, draftId, decision: "approve" } }),
+      })
+        .class("primary")
+        .children("Approve and send"),
+      Button(h, {
+        props: { disabled: model.saving },
+        onPress: Msg.Acted({ access: { id: thread.id, draftId, decision: "discard" } }),
+      }).children("Discard draft"),
+    ),
+  );
+}
+
+function acceptControl(h: H, thread: Thread, time: number, author: string) {
+  const answerId = thread.replies.find(
+    (reply) => reply.author === author && reply.time === time,
+  )?.id;
+
+  if (
+    !answerId ||
+    thread.accepted?.id === answerId ||
+    thread.replies.some((reply) => reply.corrects === answerId)
+  )
+    return null;
+
+  return Button(h, {
+    onPress: Msg.Acted({ access: { id: thread.id, answerId, action: "accept" } }),
+  }).children("Accept this answer");
+}
+
+function feedbackCount(model: Model) {
+  return (
+    (model.pendingFeedback?.length ?? 0) +
+    (model.reports?.filter((row) => row.state === "new").length ?? 0)
+  );
+}
+
+function feedback(h: H, model: Model) {
+  const pending = model.pendingFeedback ?? [];
+  const reports = model.reports ?? [];
+
+  const fields = (row: { actual: string; expected: string; workaround: string }) =>
+    h.dl.children(
+      h.dt("Observed"),
+      h.dd(row.actual),
+      h.dt("Expected"),
+      h.dd(row.expected),
+      row.workaround && h.dt("Workaround"),
+      row.workaround && h.dd(row.workaround),
+    );
+
+  return h.main
+    .key("feedback")
+    .class("wide reports")
+    .children(
+      h.h2("Feedback"),
+      model.error && h.p.attr("role", "alert").children(model.error),
+      pending.map((row) =>
+        h.section
+          .key(row.id)
+          .class("proposal")
+          .children(
+            h.h3("Review report · " + row.subject),
+            h.p
+              .class("note")
+              .children(
+                "Only this summary goes to the workspace owner. No conversation is attached.",
+              ),
+            fields(row),
+            h.div.class("actions").children(
+              Button(h, {
+                props: { disabled: model.saving },
+                onPress: Msg.Acted({ access: { reportId: row.id, send: true } }),
+              })
+                .class("primary")
+                .children("Send report"),
+              Button(h, {
+                props: { disabled: model.saving },
+                onPress: Msg.Acted({ access: { reportId: row.id, send: false } }),
+              }).children("Discard report"),
+            ),
+          ),
+      ),
+      !reports.length && !pending.length && h.p("No reports yet."),
+      reports.map((row) => {
+        const change = (state: "investigating" | "resolved" | "new") =>
+          Msg.Acted({ access: { issueId: row.id, last: row.last, state } });
+
+        return h.details
+          .key(row.id)
+          .class("issue")
+          .children(
+            h.summary.children(
+              h.span.class("issueState").attr("data-state", row.state).children(row.state),
+              h.strong(row.subject),
+              h.span(row.actual),
+              h.span("×" + row.occurrences),
+            ),
+            h.p
+              .class("note")
+              .children(
+                row.kind.replaceAll("_", " "),
+                " · First ",
+                stamp(h, row.first, true),
+                " · Latest ",
+                stamp(h, row.last, true),
+              ),
+            fields(row),
+            h.div.class("actions").children(
+              row.state === "new" &&
+                Button(h, {
+                  props: { disabled: model.saving },
+                  onPress: change("investigating"),
+                }).children("Start investigating"),
+              row.state === "resolved"
+                ? Button(h, {
+                    props: { disabled: model.saving },
+                    onPress: change("new"),
+                  }).children("Reopen report")
+                : Button(h, {
+                    props: { disabled: model.saving },
+                    onPress: change("resolved"),
+                  }).children("Mark resolved"),
+            ),
+          );
+      }),
+    );
 }
 
 function conversation(h: H, model: Model, thread: Thread) {
   const { question, closed, id } = thread;
   const { events, intervals, target, heading, note } = delivery(thread);
-  const first = thread.replies[0];
+
+  const first = thread.accepted
+    ? thread.replies.find((reply) => reply.id === thread.accepted?.id)
+    : (thread.replies.findLast((reply) => reply.corrects) ?? thread.replies[0]);
 
   const person = (name: string) =>
     name === clientFor(name) ? name : name + " · " + clientFor(name);
@@ -402,12 +607,25 @@ function conversation(h: H, model: Model, thread: Thread) {
         ),
       ),
     h.h2(heading),
+    thread.urgent && h.p.class("note").children("Marked urgent"),
+    source(h, question.source),
+    question.additionalSources?.map((item) => source(h, item)),
+    !!question.labels?.length && h.p.class("note").children(question.labels.join(" · ")),
+    thread.clarification &&
+      h.p
+        .class("note")
+        .children("Waiting on " + thread.clarification.to + " · " + thread.clarification.body),
     note && h.p.class("note").children(note),
     waterfall(h, question.time, intervals),
     first &&
       h.div
         .class("reply")
-        .children(h.span("First reply"), h.div.children(h.p(first.body), source(h, first.source))),
+        .children(
+          h.span(thread.accepted ? "Accepted" : first.corrects ? "Correction" : "First reply"),
+          evidence(h, first),
+        ),
+    thread.accepted && h.p.class("note").children("Accepted by " + thread.accepted.by),
+    model.owner && reviewControls(h, model, thread),
     (model.eventIndex === null && !model.replying ? log : log.attr("open", "")).children(
       h.summary.children(
         "History & actions",
@@ -437,8 +655,22 @@ function conversation(h: H, model: Model, thread: Thread) {
               .children(stamp(h, event.time, true), h.span(event.actor), h.span(event.action)),
             h.p(event.detail),
             source(h, event.source),
+            event.additionalSources?.map((item) => source(h, item)),
+            event.action === "Replied" &&
+              model.owner &&
+              !thread.closed &&
+              question.author.split("/")[0] === model.owner &&
+              acceptControl(h, thread, event.time, event.actor),
           ),
       ),
+      model.owner &&
+        question.author.split("/")[0] === model.owner &&
+        h.div.class("actions").children(
+          Button(h, {
+            props: { disabled: model.saving },
+            onPress: Msg.Acted({ access: { id, action: closed ? "reopen" : "close" } }),
+          }).children(closed ? "Reopen" : "Close question"),
+        ),
       !model.owner &&
         h.div.class("actions").children(
           !closed &&
@@ -542,7 +774,7 @@ function connections(h: H, model: Model) {
             (!model.owner || enabled) &&
               Button(h, {
                 props: { disabled: model.saving },
-                onPress: Msg.ChangedAccess({ access: { client, enabled: !enabled } }),
+                onPress: Msg.Acted({ access: { client, enabled: !enabled } }),
               }).children(enabled ? "Revoke" : "Restore"),
             Button(h, { onPress: Msg.InspectedOwner({ owner: client }) })
               .class("secondary")
@@ -568,7 +800,7 @@ export const Inbox = Html.component({
       filter: "All",
       channel: null,
       replying: false,
-      selected: null,
+      selected: $.props.selectedId ?? null,
       eventIndex: null,
       search: "",
       drafts: {},
@@ -580,7 +812,7 @@ export const Inbox = Html.component({
     }),
     subscriptions: ({ model }) => (model.asking || model.replying || model.saving ? [] : [updates]),
     update: {
-      ChangedAccess: ($, { access }) =>
+      Acted: ($, { access }) =>
         $.evolve({ saving: true, error: null }).run(Access.make({ access })),
       Refreshed: ($, { snapshot }) => $.evolve({ ...snapshot, saving: false, offline: false }),
       Offline: ($) => $.evolve({ offline: true }),
@@ -626,7 +858,9 @@ export const Inbox = Html.component({
           asking: true,
           tools: false,
           error: null,
-          destination: $.model.channel ?? $.model.destination,
+          destination: Schema.is(DemoChannel)($.model.channel)
+            ? $.model.channel
+            : $.model.destination,
         }).run(focusDraft),
       PickedChannel: ($, { channel }) => $.evolve({ destination: channel }),
       EditedQuestion: ($, { value }) => $.evolve({ question: value }),
@@ -663,34 +897,46 @@ export const Inbox = Html.component({
     },
     view: (h, model) => {
       const rows = visibleThreads(model);
-      const thread = rows.find((row) => row.id === model.selected) ?? rows[0];
+      const chosen = rows.find((row) => row.id === model.selected);
+      const missing = model.selected && !chosen && model.selected === model.selectedId;
+      const thread = missing ? undefined : (chosen ?? rows[0]);
 
       return h.div
         .class("shell")
         .children(
           navigation(h, model),
-          model.offline &&
-            h.p.attr("role", "alert").children("Local server unavailable. Retrying…"),
+          model.offline && h.p.attr("role", "alert").children("Server unavailable. Retrying…"),
           model.tools && tools(h, model),
           model.asking
             ? h.main.key("new").children(newQuestion(h, model))
-            : model.view === "Connections"
-              ? connections(h, model)
-              : model.view === "Traces"
-                ? traces(h, model, rows)
-                : h.main
-                    .key("inspector")
-                    .children(
-                      thread
-                        ? [threadList(h, rows, thread), conversation(h, model, thread)]
-                        : model.threads.length
-                          ? noMatches(h)
-                          : h.p
-                              .class("empty")
-                              .children(
-                                model.owner ? "No exchanges yet." : "No local exchanges yet.",
-                              ),
-                    ),
+            : model.view === "Feedback"
+              ? feedback(h, model)
+              : model.view === "Connections"
+                ? connections(h, model)
+                : model.view === "Traces"
+                  ? traces(h, model, rows)
+                  : h.main
+                      .key("inspector")
+                      .children(
+                        thread
+                          ? [threadList(h, rows, thread), conversation(h, model, thread)]
+                          : missing
+                            ? h.p
+                                .class("empty")
+                                .children(
+                                  "This exchange isn’t available. ",
+                                  Button(h, { onPress: Msg.Searched({ search: "" }) }).children(
+                                    "Show all",
+                                  ),
+                                )
+                            : model.threads.length
+                              ? noMatches(h)
+                              : h.p
+                                  .class("empty")
+                                  .children(
+                                    model.owner ? "No exchanges yet." : "No local exchanges yet.",
+                                  ),
+                      ),
         );
     },
   })
