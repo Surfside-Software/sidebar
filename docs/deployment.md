@@ -26,9 +26,11 @@ Production is a manual promotion of a full commit SHA. The workflow verifies tha
 the exact SHA belongs to main and completed a successful staging deployment.
 GitHub's production environment may additionally restrict who can run it.
 
-Sidebar requires accounts. The deploy script stops until a test:auth script
-verifies unauthenticated rejection and authorized access. Replace the
-development-only inbox route with the authorized service before staging.
+Sidebar requires accounts. The deploy script still stops before staging.
+The local pilot tests use a development-only synthetic mail binding. Keep
+the deployment gate in place until real delivery, membership management,
+identity migrations, managed secrets and hosted authorization tests are in
+place. Production must never expose the development inbox or test mailbox.
 
 Workers logs are enabled. Use structured Effect logs and spans, wrap secrets in
 Redacted values, and keep request bodies, credentials, and personal data out of logs.

@@ -31,6 +31,7 @@ minimumReleaseAgeExclude:
   - "@voidzero-dev/vite-plus-win32-x64-msvc@1.10.0"
   - "playwright@1.66.0"
   - "playwright-core@1.66.0"
+  - "hono@4.13.27"
 overrides:
   "@effect/platform-node-shared": 4.2.1
   hono: 4.13.27

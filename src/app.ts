@@ -1,61 +1,93 @@
-import { Effect, Schema } from "effect";
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Effect, Layer, Schema, Stream } from "effect";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { Button } from "effect/ui/kit";
-import { RequestRejected, submit } from "./api.ts";
+import { SetAccess, Snapshot } from "./agents.ts";
+import { isSample } from "./sample.ts";
+import { RequestRejected, submit, workspace } from "./api.ts";
 import { icon } from "./icons.ts";
 import { channels, Change, Thread } from "./inbox.ts";
+import { clientFor, delivery, elapsed, status, traceEvents, type Interval } from "./trace.ts";
 
-const Folder = Schema.Literals(["Inbox", "Open", "Closed", ...channels]);
+const View = Schema.Literals(["Inspector", "Traces", "Connections"]);
+const filters = ["All", "Waiting", "Failed", "Answered", "Closed"] as const;
+const Filter = Schema.Literals(filters);
 const Channel = Schema.Literals(channels);
 
 const Model = Schema.Struct({
-  threads: Schema.Array(Thread),
-  folder: Folder,
+  ...Snapshot.fields,
+  saving: Schema.Boolean,
+  offline: Schema.Boolean,
+  view: View,
+  filter: Filter,
+  channel: Schema.NullOr(Channel),
+  replying: Schema.Boolean,
   search: Schema.String,
   selected: Schema.NullOr(Schema.String),
+  eventIndex: Schema.NullOr(Schema.Int),
   drafts: Schema.Record(Schema.String, Schema.String),
   asking: Schema.Boolean,
   destination: Channel,
   question: Schema.String,
   error: Schema.NullOr(Schema.String),
-  detail: Schema.Boolean,
+  tools: Schema.Boolean,
 });
 
 type Model = typeof Model.Type;
 
-/** Filter by status or channel, then search both questions and replies. */
-export function visibleThreads(model: Pick<Model, "threads" | "folder" | "search">) {
-  const query = model.search.trim().toLowerCase();
+/** Search only the events in the already loaded workspace. */
+export function visibleThreads(model: Pick<Model, "threads" | "filter" | "channel" | "search">) {
+  const query = model.search.toLowerCase().trim();
+  const terms = query.split(/\s+/);
 
   return model.threads.filter((thread) => {
-    const status = thread.closed ? "Closed" : "Open";
+    if (model.filter === "Failed") {
+      if (delivery(thread).outcome !== "Failed") return false;
+    } else if (model.filter !== "All" && model.filter !== status(thread)) return false;
 
-    if (model.folder !== "Inbox" && model.folder !== status && model.folder !== thread.channel)
-      return false;
+    if (model.channel && model.channel !== thread.channel) return false;
 
-    return (
-      thread.channel.includes(query) ||
-      [thread.question, ...thread.replies].some((message) =>
-        [message.author, message.body, message.source?.title, message.source?.excerpt].some(
-          (value) => value?.toLowerCase().includes(query),
-        ),
-      )
-    );
+    if (!query) return true;
+
+    const text = [
+      "#" + thread.channel,
+      status(thread),
+      thread.id,
+      ...traceEvents(thread).flatMap((event) => [
+        event.actor,
+        event.actor === "Sidebar" ? "" : clientFor(event.actor),
+        event.action,
+        event.detail,
+        event.source?.title,
+        event.source?.excerpt,
+      ]),
+    ]
+      .join(" ")
+      .toLowerCase();
+
+    return terms.every((term) => text.includes(term));
   });
 }
 
 const Msg = UiSchema.TaggedEnum({
-  PickedFolder: { folder: Folder },
+  ChangedAccess: { access: SetAccess },
+  Refreshed: { snapshot: Snapshot },
+  Offline: {},
+  PickedView: { view: View },
+  InspectedOwner: { owner: Schema.String },
+  PickedFilter: { filter: Filter },
+  FilteredChannel: { channel: Schema.NullOr(Channel) },
+  ToggledReply: {},
+  ToggledTools: {},
   Searched: { search: Schema.String },
-  PickedThread: { id: Schema.String },
+  PickedThread: { id: Schema.String, eventIndex: Schema.NullOr(Schema.Int) },
   WentBack: {},
   StartedQuestion: {},
   PickedChannel: { channel: Channel },
   EditedQuestion: { value: Schema.String },
   EditedReply: { id: Schema.String, value: Schema.String },
   Submitted: { change: Change },
-  Saved: { thread: Thread },
+  Saved: { thread: Thread, change: Change },
   Failed: { reason: Schema.String },
 });
 
@@ -67,7 +99,7 @@ class Save extends Command.Service<Save>()("sidebar/Save", {
     Effect.succeed(({ change }) =>
       submit(change).pipe(
         Effect.match({
-          onSuccess: (thread) => Msg.Saved({ thread }),
+          onSuccess: (thread) => Msg.Saved({ thread, change }),
           onFailure: (error) =>
             Msg.Failed({
               reason:
@@ -81,110 +113,178 @@ class Save extends Command.Service<Save>()("sidebar/Save", {
   );
 }
 
-const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
-const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+class Access extends Command.Service<Access>()("sidebar/Access", {
+  args: { access: SetAccess },
+  success: Msg,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ access }) =>
+      workspace(access).pipe(
+        Effect.match({
+          onSuccess: (snapshot) => Msg.Refreshed({ snapshot }),
+          onFailure: () =>
+            Msg.Failed({ reason: "Couldn’t update access. Check the local server." }),
+        }),
+      ),
+    ),
+  );
+}
 
-const timestamp = (time: number) =>
-  new Date(time).toDateString() === new Date().toDateString()
-    ? clock.format(time)
-    : shortDate.format(time);
-
-const avatar = <M>(h: Html.H<M>, name: string) =>
-  h.span
-    .class("avatar")
-    .attr("data-person", name)
-    .attr("aria-hidden", "true")
-    .children(
-      name
-        .split(" ")
-        .map((part) => part.charAt(0))
-        .join(""),
-    );
+const updates = Subscription.make(
+  "workspace",
+  Stream.tick("3 seconds").pipe(
+    Stream.drop(1),
+    Stream.mapEffect(() =>
+      workspace().pipe(
+        Effect.match({
+          onSuccess: (snapshot) => Msg.Refreshed({ snapshot }),
+          onFailure: () => Msg.Offline(),
+        }),
+      ),
+    ),
+  ),
+);
 
 type H = Html.H<typeof Msg.Type>;
 
-const folders = { Inbox: "inbox", Open: "open", Closed: "check" } as const;
+const Draft = Html.ref("Inbox.draft", "textarea");
+const EventSummary = Html.ref("Inbox.event", "summary");
+const focusDraft = HtmlCommand.focus(Draft, () => Component.noop);
 
-function navigation(h: H, model: Model) {
-  const item = (folder: typeof Folder.Type) => {
-    const isChannel = Schema.is(Channel)(folder);
-    const count = visibleThreads({ folder, search: "", threads: model.threads }).length;
+const clearSelection = {
+  selected: null,
+  eventIndex: null,
+  tools: false,
+  asking: false,
+  replying: false,
+  error: null,
+};
 
-    return Button(h, { onPress: Msg.PickedFolder({ folder }) })
-      .key(folder)
-      .class("folder")
-      .attr("aria-pressed", folder === model.folder ? "true" : "false")
-      .children(
-        icon(h, isChannel ? "hash" : folders[folder]),
-        folder,
-        !isChannel && h.span.class("count").children(String(count)),
-      );
-  };
+const clock = new Intl.DateTimeFormat("en-GB", { timeStyle: "medium" });
+const date = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const full = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "medium" });
 
-  return h.nav
-    .attr("aria-label", "Workspace")
-    .children(
-      h.div.class("brand").children(h.img.attrs({ src: "/mark.svg", alt: "" }), "Sidebar"),
-      Button(h, { onPress: Msg.StartedQuestion() })
-        .class("primary ask")
-        .children(icon(h, "plus"), "New question"),
-      h.div
-        .class("folders")
-        .children(
-          item("Inbox"),
-          item("Open"),
-          item("Closed"),
-          h.h2("Channels"),
-          channels.map(item),
-        ),
-      h.div.class("local").children(icon(h, "laptop"), "Local demo"),
-    );
+function stamp(h: H, time: number, showDate = false) {
+  return h.time
+    .attrs({ datetime: new Date(time).toISOString(), title: full.format(time) })
+    .children(showDate && date.format(time) + " · ", clock.format(time));
 }
 
-function threadList(h: H, model: Model, rows: ReadonlyArray<Thread>, selected: Thread | undefined) {
-  return h.section
-    .class("list")
-    .attr("aria-label", "Questions")
-    .children(
-      h.header.children(
-        h.h1.children(Schema.is(Channel)(model.folder) ? "# " + model.folder : model.folder),
-      ),
-      h.label.class("search").children(
-        icon(h, "search"),
-        h.input
-          .attrs({ type: "search", placeholder: "Search threads", "aria-label": "Search threads" })
-          .value(model.search)
-          .on("input", ({ value }) => Msg.Searched({ search: value })),
-      ),
-      h.div.class("rows").children(
-        rows.length === 0 && h.p.class("empty").children("No matching threads"),
-        rows.map((thread) => {
-          const { author, body, time } = thread.question;
+function navigation(h: H, model: Model) {
+  const filtered = model.channel || model.filter !== "All";
 
-          return Button(h, { onPress: Msg.PickedThread({ id: thread.id }) })
-            .key(thread.id)
-            .class("row")
-            .attr("aria-pressed", thread.id === selected?.id && !model.asking ? "true" : "false")
+  return h.header.class("top").children(
+    h.h1.children(h.img.attrs({ src: "/mark.svg", alt: "" }), "Sidebar"),
+    h.span
+      .class("local")
+      .children(model.owner ?? (model.connections.length ? "Local" : "Local demo")),
+    model.asking
+      ? null
+      : model.view === "Connections"
+        ? Button(h, { onPress: Msg.PickedView({ view: "Inspector" }) }).children(
+            "Back to inspector",
+          )
+        : h.label.class("search").children(
+            icon(h, "search"),
+            h.input
+              .attrs({ type: "search", placeholder: "Search…", "aria-label": "Search exchanges" })
+              .value(model.search)
+              .on("input", ({ value }) => Msg.Searched({ search: value })),
+          ),
+    !model.asking &&
+      model.view !== "Connections" &&
+      Button(h, { onPress: Msg.ToggledTools() })
+        .class("toolsButton")
+        .attrs({
+          "aria-label": "Filters and tools",
+          "aria-expanded": model.tools ? "true" : "false",
+          title: "Filters and tools",
+        })
+        .children(filtered && h.span("Filtered"), icon(h, "tools")),
+  );
+}
+
+function tools(h: H, model: Model) {
+  return h.div.class("tools").children(
+    h.div
+      .class("filters")
+      .attrs({ role: "group", "aria-label": "Exchange filters" })
+      .children(
+        h.label.class("filter").children(
+          h.select
+            .attrs({ "aria-label": "Channel", "data-active": String(model.channel !== null) })
+            .on("change", ({ value }) =>
+              Msg.FilteredChannel({ channel: Schema.is(Channel)(value) ? value : null }),
+            )
             .children(
-              h.span
-                .class("byline")
-                .children(
-                  avatar(h, author),
-                  author,
-                  h.time(timestamp(thread.replies.at(-1)?.time ?? time)),
-                ),
-              h.strong(body),
-              h.span
-                .class("meta")
-                .children(
-                  "# " + thread.channel,
-                  icon(h, "chat"),
-                  String(thread.replies.length),
-                  thread.closed && h.span("Closed"),
-                ),
-            );
-        }),
+              h.option
+                .attr("value", "")
+                .selected(model.channel === null)
+                .children("All channels"),
+              channels.map((channel) =>
+                h.option
+                  .key(channel)
+                  .attr("value", channel)
+                  .selected(model.channel === channel)
+                  .children("#" + channel),
+              ),
+            ),
+          icon(h, "chevron"),
+        ),
+        h.label.class("filter").children(
+          h.select
+            .attrs({ "aria-label": "Status", "data-active": String(model.filter !== "All") })
+            .on("change", ({ value }) =>
+              Schema.is(Filter)(value) ? Msg.PickedFilter({ filter: value }) : undefined,
+            )
+            .children(
+              filters.map((filter) =>
+                h.option
+                  .key(filter)
+                  .attr("value", filter)
+                  .selected(model.filter === filter)
+                  .children(filter === "All" ? "All statuses" : filter),
+              ),
+            ),
+          icon(h, "chevron"),
+        ),
       ),
+    model.view === "Inspector" &&
+      Button(h, { onPress: Msg.PickedView({ view: "Traces" }) }).children("Event log"),
+    Button(h, { onPress: Msg.PickedView({ view: "Connections" }) }).children("Connections"),
+    model.owner
+      ? h.form
+          .attrs({ method: "post", action: "/pilot/logout" })
+          .children(h.button.attr("type", "submit").children("Sign out"))
+      : Button(h, { onPress: Msg.StartedQuestion() }).children("New question"),
+  );
+}
+
+function noMatches(h: H) {
+  return h.p.class("empty").children("No matching exchanges. Try another search or filter.");
+}
+
+function threadList(h: H, rows: ReadonlyArray<Thread>, selected: Thread) {
+  return h.section
+    .class("rows")
+    .attr("aria-label", "Exchanges")
+    .children(
+      rows.map((thread) => {
+        const { outcome } = delivery(thread);
+
+        return Button(h, { onPress: Msg.PickedThread({ id: thread.id, eventIndex: null }) })
+          .key(thread.id)
+          .class("row")
+          .attr("aria-pressed", thread.id === selected.id ? "true" : "false")
+          .children(
+            h.span.class("channel").children("#" + thread.channel),
+            h.span.class("question").children(thread.question.body),
+            h.span
+              .class("outcome")
+              .attr("data-failed", String(outcome === "Failed"))
+              .children(outcome),
+          );
+      }),
     );
 }
 
@@ -206,6 +306,7 @@ function composer(h: H, model: Model, thread?: Thread) {
     })
     .children(
       h.textarea
+        .ref(Draft)
         .attrs({
           maxlength: "2000",
           "aria-label": thread ? "Reply" : "Question",
@@ -217,7 +318,7 @@ function composer(h: H, model: Model, thread?: Thread) {
           thread ? Msg.EditedReply({ id: thread.id, value }) : Msg.EditedQuestion({ value }),
         ),
       h.footer.children(
-        h.span("Only in this local demo"),
+        h.span("Visible to #" + (thread?.channel ?? model.destination) + " · Shared locally"),
         Button(h, { props: { type: "submit", disabled: pending || !body } })
           .class("primary")
           .children(icon(h, "send"), thread ? "Reply" : "Ask question"),
@@ -225,118 +326,338 @@ function composer(h: H, model: Model, thread?: Thread) {
     );
 }
 
-function conversation(h: H, model: Model, thread: Thread) {
-  const { question, closed, replies, id } = thread;
+function waterfall(h: H, start: number, intervals: ReadonlyArray<Interval>) {
+  const duration = (intervals.at(-1)?.end ?? start) - start;
 
-  return h.div
-    .key(id)
-    .class("conversation")
+  if (duration <= 0) return null;
+
+  const step = duration >= 180_000 ? 60_000 : duration >= 3000 ? 1000 : 1;
+  const tick = Math.ceil(duration / (3 * step)) * step;
+  const scale = (value: number) => String((value / (3 * tick)) * 100) + "%";
+  const longest = Math.max(...intervals.map(({ start, end }) => end - start));
+
+  return h.section
+    .class("waterfall")
+    .attr("aria-label", "Delivery timing")
+    .children(
+      h.div
+        .class("axis")
+        .children(
+          [0, 1, 2, 3].map((i) => h.span.key(String(i)).children(i ? elapsed(i * tick) : "0")),
+        ),
+      intervals.map((segment) =>
+        h.div
+          .key(segment.label)
+          .class("phase")
+          .children(
+            h.span(segment.label),
+            h.div.class("track").children(
+              h.span.attr("data-longest", String(segment.end - segment.start === longest)).style({
+                marginLeft: scale(segment.start - start),
+                width: scale(segment.end - segment.start),
+              }),
+            ),
+            h.span.class("duration").children(elapsed(segment.end - segment.start)),
+          ),
+      ),
+    );
+}
+
+function source(h: H, citation: Thread["question"]["source"]) {
+  return (
+    citation &&
+    h.details
+      .class("source")
+      .children(h.summary.children(citation.title), h.blockquote(citation.excerpt))
+  );
+}
+
+function conversation(h: H, model: Model, thread: Thread) {
+  const { question, closed, id } = thread;
+  const { events, intervals, target, heading, note } = delivery(thread);
+  const first = thread.replies[0];
+
+  const person = (name: string) =>
+    name === clientFor(name) ? name : name + " · " + clientFor(name);
+
+  const log = h.details.class("history");
+
+  return h.article.key(id).children(
+    h.div
+      .class("meta")
+      .children(
+        h.span.children(
+          person(question.author),
+          target && target !== question.author && " → " + person(target),
+        ),
+        h.span.children(
+          date.format(question.time),
+          isSample(id)
+            ? " · Simulated"
+            : model.owner
+              ? thread.to
+                ? " · Private"
+                : " · Shared"
+              : " · Local",
+        ),
+      ),
+    h.h2(heading),
+    note && h.p.class("note").children(note),
+    waterfall(h, question.time, intervals),
+    first &&
+      h.div
+        .class("reply")
+        .children(h.span("First reply"), h.div.children(h.p(first.body), source(h, first.source))),
+    (model.eventIndex === null && !model.replying ? log : log.attr("open", "")).children(
+      h.summary.children(
+        "History & actions",
+        h.span(String(events.length) + (events.length === 1 ? " event" : " events")),
+        thread.replies.length > 1 &&
+          h.span(
+            "· " +
+              String(thread.replies.length - 1) +
+              (thread.replies.length === 2 ? " later reply" : " later replies"),
+          ),
+      ),
+      events.map((event, index) =>
+        h.details
+          .key(String(index))
+          .class("event")
+          .attrs({
+            "data-current": String(index === model.eventIndex),
+            open:
+              index === model.eventIndex ||
+              (event.action === "Replied" && event.time !== first?.time)
+                ? ""
+                : undefined,
+          })
+          .children(
+            h.summary
+              .ref(EventSummary.at(String(index)))
+              .children(stamp(h, event.time, true), h.span(event.actor), h.span(event.action)),
+            h.p(event.detail),
+            source(h, event.source),
+          ),
+      ),
+      !model.owner &&
+        h.div.class("actions").children(
+          !closed &&
+            Button(h, { onPress: Msg.ToggledReply() }).children(
+              model.replying ? "Cancel" : model.drafts[id] ? "Resume draft" : "Manual reply",
+            ),
+          Button(h, {
+            props: { disabled: h.isRunning(Save) },
+            onPress: Msg.Submitted({
+              change: Change.cases.SetClosed.make({ id, closed: !closed }),
+            }),
+          }).children(closed ? "Reopen" : "Close question"),
+        ),
+      model.replying && !closed && composer(h, model, thread),
+    ),
+    model.error && h.p.attr("role", "alert").children(model.error),
+  );
+}
+
+function newQuestion(h: H, model: Model) {
+  return h.section.class("new").children(
+    h.header.children(
+      h.h2("New question"),
+      Button(h, { onPress: Msg.WentBack() }).class("secondary").children("Cancel"),
+    ),
+    h.h3("Post to"),
+    h.div.class("choices").children(
+      channels.map((channel) =>
+        Button(h, { onPress: Msg.PickedChannel({ channel }) })
+          .key(channel)
+          .class("secondary")
+          .attr("aria-pressed", channel === model.destination ? "true" : "false")
+          .children("# " + channel),
+      ),
+    ),
+    composer(h, model),
+    model.error && h.p.attr("role", "alert").children(model.error),
+  );
+}
+
+function traces(h: H, model: Model, rows: ReadonlyArray<Thread>) {
+  const log = rows
+    .flatMap((thread) =>
+      traceEvents(thread).map((event, eventIndex) => ({ thread, event, eventIndex })),
+    )
+    .sort((a, b) => b.event.time - a.event.time);
+
+  return h.main
+    .key("traces")
+    .class("wide")
     .children(
       h.header.children(
-        h.span.class("channel").children(icon(h, "hash"), thread.channel),
-        h.span
-          .class("status")
-          .attr("data-closed", String(closed))
-          .children(closed ? "Closed" : "Open"),
-        Button(h, {
-          props: { disabled: h.isRunning(Save) },
-          onPress: Msg.Submitted({ change: Change.cases.SetClosed.make({ id, closed: !closed }) }),
-        })
-          .class("secondary")
-          .children(icon(h, closed ? "open" : "check"), closed ? "Reopen" : "Close question"),
+        h.h2("Event log"),
+        Button(h, { onPress: Msg.PickedView({ view: "Inspector" }) }).children("Back to inspector"),
       ),
-      h.div.class("scroll").children(
-        h.h2(question.body),
-        h.div
-          .class("byline")
-          .children(avatar(h, question.author), question.author, h.time(timestamp(question.time))),
-        h.h3(replies.length === 1 ? "1 reply" : String(replies.length) + " replies"),
-        replies.map((message, index) =>
-          h.article
-            .key(String(index))
-            .children(
-              avatar(h, message.author),
-              h.div.children(
-                h.div.class("byline").children(message.author, h.time(timestamp(message.time))),
-                h.p(message.body),
-                message.source &&
-                  h.details.children(
-                    h.summary.children(icon(h, "file"), message.source.title, icon(h, "arrow")),
-                    h.blockquote(message.source.excerpt),
-                  ),
-              ),
-            ),
-        ),
-        !replies.length && h.p.class("empty").children("No replies yet."),
+      !model.owner &&
+        !model.connections.length &&
+        h.p("Agent activity on sample questions is simulated."),
+
+      !log.length && noMatches(h),
+      log.map(({ thread, event, eventIndex }, index) =>
+        Button(h, { onPress: Msg.PickedThread({ id: thread.id, eventIndex }) })
+          .key(String(index))
+          .class("log")
+          .children(
+            stamp(h, event.time, true),
+            h.span.class("action").attr("data-action", event.action).children(event.action),
+            h.span(event.actor),
+            h.span.class("channel").children("#" + thread.channel),
+            h.strong(thread.question.body),
+            icon(h, "arrow"),
+          ),
       ),
-      !closed && composer(h, model, thread),
+    );
+}
+
+function connections(h: H, model: Model) {
+  return h.main
+    .key("connections")
+    .class("wide")
+    .children(
+      h.h2("Connections"),
+      h.p(
+        model.owner
+          ? "Signed in as " +
+              model.owner +
+              ". Revoking an agent ends its access and releases its claims."
+          : model.connections.length
+            ? "Local MCP clients share all channels. Revoking access releases active claims."
+            : "No MCP clients have contacted this workspace yet.",
+      ),
+      model.error && h.p.attr("role", "alert").children(model.error),
+      model.connections.map(({ client, enabled, lastSeen }) =>
+        h.section
+          .key(client)
+          .class("connection")
+          .children(
+            h.strong(client),
+            h.div.children(h.span("Access"), enabled ? "Enabled" : "Revoked"),
+            h.div.children(h.span("Last contact"), stamp(h, lastSeen, true)),
+            (!model.owner || enabled) &&
+              Button(h, {
+                props: { disabled: model.saving },
+                onPress: Msg.ChangedAccess({ access: { client, enabled: !enabled } }),
+              }).children(enabled ? "Revoke" : "Restore"),
+            Button(h, { onPress: Msg.InspectedOwner({ owner: client }) })
+              .class("secondary")
+              .children("View activity", icon(h, "arrow")),
+          ),
+      ),
     );
 }
 
 /** Inbox and thread detail share one model so switching threads keeps unsent drafts. */
 export const Inbox = Html.component({
   name: "Inbox",
-  props: Schema.Struct({ threads: Schema.Array(Thread) }),
+  props: Snapshot,
   model: Model,
   message: Msg,
 })
   .make({
     init: ($) => ({
-      threads: $.props.threads,
-      folder: "Inbox",
+      ...$.props,
+      saving: false,
+      offline: false,
+      view: "Inspector",
+      filter: "All",
+      channel: null,
+      replying: false,
       selected: null,
+      eventIndex: null,
       search: "",
       drafts: {},
       asking: false,
       question: "",
       destination: "review",
       error: null,
-      detail: false,
+      tools: false,
     }),
+    subscriptions: ({ model }) => (model.asking || model.replying || model.saving ? [] : [updates]),
     update: {
-      PickedFolder: ($, { folder }) =>
+      ChangedAccess: ($, { access }) =>
+        $.evolve({ saving: true, error: null }).run(Access.make({ access })),
+      Refreshed: ($, { snapshot }) => $.evolve({ ...snapshot, saving: false, offline: false }),
+      Offline: ($) => $.evolve({ offline: true }),
+      ToggledTools: ($) => $.evolve({ tools: !$.model.tools }),
+      PickedView: ($, { view }) =>
+        $.evolve({ view, asking: false, replying: false, tools: false, error: null }),
+      InspectedOwner: ($, { owner }) =>
         $.evolve({
-          folder,
-          search: "",
-          selected: null,
+          ...clearSelection,
+          view: "Inspector",
+          filter: "All",
+          channel: null,
+          search: owner,
+        }),
+      PickedFilter: ($, { filter }) => $.evolve({ ...clearSelection, filter, tools: true }),
+      FilteredChannel: ($, { channel }) => $.evolve({ ...clearSelection, channel, tools: true }),
+      Searched: ($, { search }) => $.evolve({ ...clearSelection, search }),
+      PickedThread: ($, { id, eventIndex }) => {
+        const selected = $.evolve({
+          view: "Inspector",
+          selected: id,
+          eventIndex,
           asking: false,
           error: null,
-          detail: false,
-        }),
-      Searched: ($, { search }) => $.evolve({ search, selected: null, asking: false, error: null }),
-      PickedThread: ($, { id }) =>
-        $.evolve({ selected: id, asking: false, error: null, detail: true }),
-      WentBack: ($) => $.evolve({ asking: false, detail: false, error: null }),
+          tools: false,
+          replying: !!$.model.drafts[id],
+        });
+
+        return eventIndex === null
+          ? selected
+          : selected.run(
+              HtmlCommand.focus(EventSummary.at(String(eventIndex)), () => Component.noop),
+            );
+      },
+      WentBack: ($) => $.evolve({ asking: false, tools: false, error: null }),
+      ToggledReply: ($) => {
+        const next = $.evolve({ replying: !$.model.replying, error: null });
+
+        return $.model.replying ? next : next.run(focusDraft);
+      },
       StartedQuestion: ($) =>
         $.evolve({
           asking: true,
-          detail: true,
+          tools: false,
           error: null,
-          destination: Schema.is(Channel)($.model.folder) ? $.model.folder : $.model.destination,
-        }),
+          destination: $.model.channel ?? $.model.destination,
+        }).run(focusDraft),
       PickedChannel: ($, { channel }) => $.evolve({ destination: channel }),
       EditedQuestion: ($, { value }) => $.evolve({ question: value }),
       EditedReply: ($, { id, value }) => $.evolve({ drafts: { ...$.model.drafts, [id]: value } }),
-      Submitted: ($, { change }) => $.evolve({ error: null }).run(Save.make({ change })),
-      Failed: ($, { reason }) => $.evolve({ error: reason }),
-      Saved: ($, { thread }) => {
+      Submitted: ($, { change }) =>
+        $.evolve({ error: null, saving: true }).run(Save.make({ change })),
+      Failed: ($, { reason }) => $.evolve({ error: reason, saving: false }),
+      Saved: ($, { thread, change }) => {
         const threads = [thread, ...$.model.threads.filter((row) => row.id !== thread.id)];
-        const previous = $.model.threads.find((row) => row.id === thread.id);
-        const submittedReply = previous && previous.replies.length < thread.replies.length;
+
+        const keepFilters =
+          !Change.guards.Ask(change) &&
+          visibleThreads({ ...$.model, threads: [thread] }).length > 0;
 
         return $.evolve({
           threads,
+          saving: false,
+          view: "Inspector",
           selected: thread.id,
+          eventIndex: Change.guards.Ask(change) ? null : traceEvents(thread).length - 1,
           asking: false,
-          detail: true,
+          tools: false,
+          replying: false,
           error: null,
-          folder:
-            previous && visibleThreads({ ...$.model, threads: [thread] }).length
-              ? $.model.folder
-              : "Inbox",
-          search: previous ? $.model.search : "",
-          question: previous ? $.model.question : "",
-          drafts: submittedReply ? { ...$.model.drafts, [thread.id]: "" } : $.model.drafts,
+          filter: keepFilters ? $.model.filter : "All",
+          channel: keepFilters ? $.model.channel : null,
+          search: keepFilters ? $.model.search : "",
+          question: Change.guards.Ask(change) ? "" : $.model.question,
+          drafts: Change.guards.Reply(change)
+            ? { ...$.model.drafts, [thread.id]: "" }
+            : $.model.drafts,
         });
       },
     },
@@ -344,37 +665,33 @@ export const Inbox = Html.component({
       const rows = visibleThreads(model);
       const thread = rows.find((row) => row.id === model.selected) ?? rows[0];
 
-      return h.div.class("shell", model.detail ? "show-detail" : "show-list").children(
-        navigation(h, model),
-        threadList(h, model, rows, thread),
-        h.main.children(
-          Button(h, { onPress: Msg.WentBack() })
-            .class("back")
-            .children(icon(h, "back"), "Back to list"),
-          model.error && h.p.attr("role", "alert").children(model.error),
+      return h.div
+        .class("shell")
+        .children(
+          navigation(h, model),
+          model.offline &&
+            h.p.attr("role", "alert").children("Local server unavailable. Retrying…"),
+          model.tools && tools(h, model),
           model.asking
-            ? h.section.class("new").children(
-                h.header.children(
-                  h.h2("New question"),
-                  Button(h, { onPress: Msg.WentBack() }).class("secondary").children("Cancel"),
-                ),
-                h.h3("Post to"),
-                h.div.class("choices").children(
-                  channels.map((channel) =>
-                    Button(h, { onPress: Msg.PickedChannel({ channel }) })
-                      .key(channel)
-                      .class("secondary")
-                      .attr("aria-pressed", channel === model.destination ? "true" : "false")
-                      .children("# " + channel),
-                  ),
-                ),
-                composer(h, model),
-              )
-            : thread
-              ? conversation(h, model, thread)
-              : h.p.class("empty").children("Select a question to read the conversation."),
-        ),
-      );
+            ? h.main.key("new").children(newQuestion(h, model))
+            : model.view === "Connections"
+              ? connections(h, model)
+              : model.view === "Traces"
+                ? traces(h, model, rows)
+                : h.main
+                    .key("inspector")
+                    .children(
+                      thread
+                        ? [threadList(h, rows, thread), conversation(h, model, thread)]
+                        : model.threads.length
+                          ? noMatches(h)
+                          : h.p
+                              .class("empty")
+                              .children(
+                                model.owner ? "No exchanges yet." : "No local exchanges yet.",
+                              ),
+                    ),
+        );
     },
   })
-  .pipe(Component.provide(Save.layer));
+  .pipe(Component.provide(Layer.merge(Save.layer, Access.layer)));

@@ -5,8 +5,22 @@ import { Effect } from "effect";
 /** The demo uses a single local workspace. Production access stays gated on auth. */
 export const Website = Cloudflare.Website.EffectUI("Website", {
   main: "src/worker.ts",
-  assets: { runWorkerFirst: ["/api/*"] },
-  env: { WORKSPACES: Cloudflare.DurableObject("Workspace"), APP_STAGE: Alchemy.Stage },
+  assets: {
+    runWorkerFirst: [
+      "/api/*",
+      "/mcp",
+      "/.well-known/*",
+      "/connect",
+      "/consent",
+      "/pilot",
+      "/pilot/*",
+    ],
+  },
+  env: {
+    IDENTITY: Cloudflare.D1.Database("Identity"),
+    WORKSPACES: Cloudflare.DurableObject("Workspace"),
+    APP_STAGE: Alchemy.Stage,
+  },
   compatibility: { date: "2026-12-08", flags: ["nodejs_compat"] },
   observability: { enabled: true },
   memo: {

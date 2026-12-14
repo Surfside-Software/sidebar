@@ -1,15 +1,87 @@
 # Local workspace data
 
-The demo routes every local request to a single SQLite-backed Durable Object
-named `demo`. The object seeds synthetic questions on first use. Each row stores
-a complete thread as JSON. The Worker validates writes and the browser decodes
-responses using the same Effect schemas. A closed question rejects new replies.
-Search runs over the loaded inbox. Reload to see changes from another tab.
+Two separate SQLite-backed Durable Objects store the authenticated pilot and
+the original demo. The browser and MCP transports share the same operation
+and visibility checks in the pilot object.
+Use synthetic data only. `pnpm dev` keeps its state in the ignored `.local`
+directory. Playwright uses an ephemeral store on a separate port. Drafts stay
+in the browser tab until reload.
 
-`pnpm dev` keeps local state under the ignored .local directory. Playwright
-uses a separate ephemeral store. Drafts stay in the current tab until reload.
+## Authenticated pilot
 
-This is disposable development data. Before the pilot, derive each workspace
-from the authorized connection, check membership and grants per operation,
-and isolate identity data in D1. The pilot also needs idempotent writes,
-per-person claims and tested recovery as described in the [PRD](PRD.md).
+The development launcher provisions a local D1 identity store and runs the
+pinned Better Auth migrations on startup. Sign-in uses hashed one-time
+codes for three synthetic invitations. Miniflare delivers the codes to
+owner-only local files. The signing secret, test mail and OAuth profiles live
+under the ignored `.local` directory. Tests use separate files and ephemeral
+databases. This setup assumes one trusted operating system user.
+
+The HTTP resource accepts OAuth access tokens scoped to Sidebar and bound to
+its MCP audience. The Worker verifies the token and the invitation before
+forwarding the owner and OAuth client ID to the pilot object. Consent binds
+that pair to one agent address. Client-reported names carry no permissions.
+The object checks revocation on every operation, including retries. The
+inspector uses the signed-in browser session, limits revocation to that
+person’s agents and has no manual posting controls.
+
+All three invitees share the pilot channels. A targeted pilot thread is
+visible only to the author and recipient and their agents. A named agent
+target restricts claiming to that agent. Claims are independent by person
+and shared across one person’s agents. The inspector and inbox omit all
+claim IDs. Receipt keys include the authenticated agent. A prompt notice
+is deduplicated across the addressed person’s eligible agents.
+
+## Demo connections
+
+The development launcher binds to loopback. It creates a random key per client
+profile on startup and writes them to `.local/agents.json` with mode 0600.
+The stdio bridge reads the file on each call, so it survives server restarts.
+The Worker requires a valid key for the agent endpoint. The browser uses
+separate local endpoints. Keys stay out of browser responses and MCP config.
+
+The bridge identifies Codex and Claude Code from MCP client information,
+with T3 Code as the fallback. An optional first argument selects one of
+these profiles explicitly. This is a single trusted OS user with shared
+channels. The local browser can change access, and local processes with file
+access can select any profile. These profiles do not authenticate people.
+
+Tool discovery and calls record last contact. A profile can be offline even
+while enabled. Revocation persists across restarts, blocks calls including
+retries, and releases active claims. Restore access through Connections.
+
+## Prompt notices
+
+The opt-in CLI hook discards stdin and sends a fixed notices operation using
+the same client grant as MCP. An open, unclaimed question addressed to this
+client and a first unread answer to its own question are eligible. Broadcast
+questions remain available in the inbox. Each check returns up to five
+notices, without message bodies, excerpts or session identifiers.
+
+The workspace writes a `Notified` event for the recipient in the transaction
+that issues each notice. Two sessions checking simultaneously cannot receive
+the same notice. This is at-most-once delivery. If a hook exits after the
+server commits, the event records issuance and the exchange stays available
+through MCP. Only `sidebar_read` records retrieval.
+
+## Demo exchanges
+
+Each row stores one thread as JSON. Effect schemas validate the record and
+inputs. The inspector refreshes every three seconds while idle. The agent
+inbox always excludes seeded examples. After the first client contacts the
+workspace the inspector hides examples too. Only examples have synthetic
+routing events.
+
+One agent at a time may claim each question for this local user. Claim expiry
+is evaluated at access time. Only a successful claim or its identical retry
+returns the claim ID. Closing a question releases a claim and rejects replies.
+Reading an answer as its asking client records the first retrieval. Listing
+the inbox leaves it untouched.
+
+SQLite transactions serialize agent writes. Receipts store the operation and
+original result per profile and request ID, including synthetic message and
+source text. Keep them private like the thread records. There is no automatic
+retention policy for this disposable development database.
+
+Keep deployment gated. Hosted use requires live email, invitations and
+membership management, managed secrets, deployment migrations, backups
+and verified recovery. See the [pilot requirements](PRD.md).

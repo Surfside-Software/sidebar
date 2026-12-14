@@ -13,8 +13,14 @@
         "name": "@effect/language-service",
         "diagnostics": true,
         "refactors": true,
-        "allowedExperimentalApis": ["effect/ui"],
-        "allowedUnstableApis": ["effect/ui", "effect/http", "@effect/platform-node"]
+        "allowedExperimentalApis": ["effect/ui", "effect/ai"],
+        "allowedUnstableApis": [
+          "effect/ui",
+          "effect/http",
+          "effect/ai",
+          "effect/process",
+          "@effect/platform-node"
+        ]
       }
     ],
     "target": "ES2024",

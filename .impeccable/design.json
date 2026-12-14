@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-14T19:07:45.766Z",
+  "title": "Design System: Sidebar",
+  "extensions": {
+    "colorMeta": {
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#18191b",
+        "tonalRamp": [
+          "oklch(15% 0.001 286)",
+          "oklch(26% 0.001 286)",
+          "oklch(38% 0.001 286)",
+          "oklch(49% 0.002 286)",
+          "oklch(61% 0.002 286)",
+          "oklch(72% 0.002 286)",
+          "oklch(84% 0.001 286)",
+          "oklch(95% 0.000 286)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text",
+        "canonical": "#f2f2f2",
+        "tonalRamp": [
+          "oklch(15% 0.000 286)",
+          "oklch(26% 0.001 286)",
+          "oklch(38% 0.001 286)",
+          "oklch(49% 0.001 286)",
+          "oklch(61% 0.001 286)",
+          "oklch(72% 0.001 286)",
+          "oklch(84% 0.001 286)",
+          "oklch(95% 0.000 286)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "canonical": "#a6a9af",
+        "tonalRamp": [
+          "oklch(15% 0.003 286)",
+          "oklch(26% 0.005 286)",
+          "oklch(38% 0.007 286)",
+          "oklch(49% 0.010 286)",
+          "oklch(61% 0.012 286)",
+          "oklch(72% 0.010 286)",
+          "oklch(84% 0.006 286)",
+          "oklch(95% 0.002 286)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Line",
+        "canonical": "#343538",
+        "tonalRamp": [
+          "oklch(15% 0.002 286)",
+          "oklch(26% 0.003 286)",
+          "oklch(38% 0.005 286)",
+          "oklch(49% 0.006 286)",
+          "oklch(61% 0.007 286)",
+          "oklch(72% 0.006 286)",
+          "oklch(84% 0.004 286)",
+          "oklch(95% 0.001 286)"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Accent",
+        "canonical": "#ffa06b",
+        "tonalRamp": [
+          "oklch(15% 0.042 43)",
+          "oklch(26% 0.076 43)",
+          "oklch(38% 0.109 43)",
+          "oklch(49% 0.140 43)",
+          "oklch(61% 0.168 43)",
+          "oklch(72% 0.148 43)",
+          "oklch(84% 0.084 43)",
+          "oklch(95% 0.024 43)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "body": {
+        "displayName": "Body",
+        "purpose": "Messages and controls"
+      },
+      "metadata": {
+        "displayName": "Metadata",
+        "purpose": "Times, channels, counts and actions"
+      },
+      "heading": {
+        "displayName": "Heading",
+        "purpose": "Delivery outcome"
+      }
+    },
+    "shadows": [
+      {
+        "name": "selected",
+        "value": "inset 2px 0 var(--accent)",
+        "purpose": "Current exchange"
+      }
+    ],
+    "motion": [],
+    "breakpoints": [
+      {
+        "name": "max-800",
+        "value": "800px"
+      },
+      {
+        "name": "max-620",
+        "value": "620px"
+      },
+      {
+        "name": "max-410",
+        "value": "410px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Search",
+      "kind": "input",
+      "refersTo": "search",
+      "description": "Search the loaded exchanges.",
+      "html": "<label class=\"ds-search\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6\"/></svg><input type=\"search\" aria-label=\"Search exchanges\" placeholder=\"Search…\"></label>",
+      "css": ":focus-visible{outline:2px solid #ffa06b;outline-offset:-2px}button,input,summary{font:13px/1.5 \"Inter Variable\",system-ui,sans-serif;background:none;color:#a6a9af;border:none;cursor:pointer;padding:0}button:hover,summary:hover,button:active{color:#f2f2f2}.ds-search{display:flex;align-items:center;gap:8px;color:#a6a9af}input{height:36px;cursor:text;color:#f2f2f2}"
+    },
+    {
+      "name": "Selected exchange",
+      "kind": "custom",
+      "refersTo": "exchange",
+      "description": "Select an exchange to inspect its delivery.",
+      "html": "<button class=\"ds-row\" aria-pressed=\"true\"><code>#review</code>Which revision did we use?<code>14m to reply</code></button>",
+      "css": ":focus-visible{outline:2px solid #ffa06b;outline-offset:-2px}button,input,summary{font:13px/1.5 \"Inter Variable\",system-ui,sans-serif;background:none;color:#a6a9af;border:none;cursor:pointer;padding:0}button:hover,summary:hover,button:active{color:#f2f2f2}.ds-row{display:flex;gap:16px;align-items:center;width:100%;background:#262729;box-shadow:inset 2px 0 #ffa06b;color:#f2f2f2;padding:10px 12px;text-align:left}code{color:#a6a9af;font-size:12px}code:last-child{margin-left:auto}"
+    },
+    {
+      "name": "Queue interval",
+      "kind": "custom",
+      "refersTo": "timing",
+      "description": "Show elapsed time against the scale of one exchange.",
+      "html": "<div class=\"ds-time\">In queue<i></i><code>11m 04s</code></div>",
+      "css": ".ds-time{font:13px system-ui;color:#f2f2f2;display:grid;gap:16px;grid-template-columns:auto 1fr auto;align-items:center;height:32px}.ds-time i{background:#ffa06b;width:73.78%;height:10px}"
+    },
+    {
+      "name": "History",
+      "kind": "custom",
+      "refersTo": "history",
+      "description": "Reveal recorded messages and events.",
+      "html": "<details><summary>History &amp; actions</summary><p>Sam Rivera replied.</p></details>",
+      "css": ":focus-visible{outline:2px solid #ffa06b;outline-offset:-2px}button,input,summary{font:13px/1.5 \"Inter Variable\",system-ui,sans-serif;background:none;color:#a6a9af;border:none;cursor:pointer;padding:0}button:hover,summary:hover,button:active{color:#f2f2f2}details{font:13px system-ui;color:#f2f2f2;border-top:1px solid #343538}summary{padding:14px 0}"
+    },
+    {
+      "name": "Send reply",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Submit a manual reply.",
+      "html": "<button class=\"ds-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 4l18 8-18 8 3-8z M6 12h15\"/></svg>Reply</button>",
+      "css": ":focus-visible{outline:2px solid #ffa06b;outline-offset:-2px}button,input,summary{font:13px/1.5 \"Inter Variable\",system-ui,sans-serif;background:none;color:#a6a9af;border:none;cursor:pointer;padding:0}button:hover,summary:hover,button:active{color:#f2f2f2}.ds-primary{background:#ffa06b;color:#18191b;border-radius:4px;min-height:36px;padding:6px 10px;display:flex;align-items:center;gap:6px;font-weight:600}.ds-primary:hover{background:#ffb993}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Delivery inspector",
+    "overview": "Show where a question waited, failed or received a reply. Keep the selected exchange and its delivery times together in one column.",
+    "keyCharacteristics": [
+      "Searchable exchange list",
+      "Shared time axis",
+      "First reply with source"
+    ],
+    "rules": [],
+    "dos": ["Label simulated activity explicitly."],
+    "donts": ["Leave unknown intervals uncharted."]
+  }
+}

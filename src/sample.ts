@@ -102,3 +102,10 @@ export function sampleThreads(now: number): ReadonlyArray<Thread> {
     },
   ];
 }
+
+const sampleIds = new Set(sampleThreads(0).map(({ id }) => id));
+
+/** Seed records never enter the real agent inbox. */
+export function isSample(id: string) {
+  return sampleIds.has(id);
+}
