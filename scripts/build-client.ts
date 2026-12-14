@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile, copyFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 
 const dir = "release/sidebar";
@@ -29,7 +29,9 @@ const result = await build({
 
 const hashes = [];
 
-for (const path of Object.keys(result.metafile.outputs)) {
+await copyFile("docs/client.md", dir + "/README.md");
+
+for (const path of [...Object.keys(result.metafile.outputs), dir + "/README.md"]) {
   hashes.push(
     createHash("sha256")
       .update(await readFile(path))

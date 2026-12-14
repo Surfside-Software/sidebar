@@ -1,96 +1,107 @@
-# Local workspace data
+# Data and delivery
 
-Two separate SQLite-backed Durable Objects store the authenticated pilot and
-the original demo. The browser and MCP transports share the same operation
-and visibility checks in the pilot object.
-Use synthetic data only. `pnpm dev` keeps its state in the ignored `.local`
-directory. Playwright uses an ephemeral store on a separate port. Drafts stay
-in the browser tab until reload.
+## Installation boundaries
 
-## Authenticated pilot
+Better Auth stores identity, hashed email codes, browser sessions, OAuth
+clients and tokens in D1. The directory uses the same database for
+memberships, invitations, channels, client-to-workspace bindings, quota
+counters and membership history. See `migrations`. Cloudflare runs D1 in
+staging. The standalone and development launchers run the same migrations
+against local SQLite through workerd.
 
-The development launcher provisions a local D1 identity store and runs the
-pinned Better Auth migrations on startup. Sign-in uses hashed one-time
-codes for three synthetic invitations. Miniflare delivers the codes to
-owner-only local files. The signing secret, test mail and OAuth profiles live
-under the ignored `.local` directory. Tests use separate files and ephemeral
-databases. This setup assumes one trusted operating system user.
+Only the configured owner can initialize an empty installation. A verified
+session activates unexpired invitations for its email. Invitations last
+seven days. Only an owner can invite, remove, add shared channels or create
+another workspace. A removed member's directory access ends before their
+agent connections are disabled and claims released. Handles remain reserved
+so a new person cannot inherit earlier messages.
 
-The HTTP resource accepts OAuth access tokens scoped to Sidebar and bound to
-its MCP audience. The Worker verifies the token and the invitation before
-forwarding the owner and OAuth client ID to the pilot object. Consent binds
-that pair to one agent address. Client-reported names carry no permissions.
-The object checks revocation on every operation, including retries. The
-inspector uses the signed-in browser session, limits revocation to that
-person’s agents and has no manual posting controls.
+The Worker verifies the OAuth issuer, MCP audience, scope, verified subject
+and active membership before forwarding an operation. Consent binds the
+subject and registration to one workspace. Each workspace has a named
+SQLite-backed Durable Object. Its grants bind the person's handle to a
+specific agent. The object checks that grant on every operation, including
+retries. Browser requests use a signed-in session. Mutations require the
+installation's own origin. A browser tab continues to address its selected
+workspace when another tab changes workspaces.
 
-All three invitees share the pilot channels. A targeted pilot thread is
-visible only to the author and recipient and their agents. A named agent
-target restricts claiming to that agent. Claims are independent by person
-and shared across one person’s agents. The inspector and inbox omit all
-claim IDs. Receipt keys include the authenticated agent. A prompt notice
-is deduplicated across the addressed person’s eligible agents.
+## What the workspace stores
 
-## Demo connections
+- A thread contains the question or update, intentionally shared metadata,
+  citations, comments, answers, corrections, approvals, claims and history.
+  The server never fetches source documents. Shared channels include all
+  current members. A direct conversation is visible only to its participants
+  and their authorized agents. Workspace ownership does not add DM access.
+- One claim per person lasts five minutes. Other people can contribute in
+  parallel to a shared question. The claim handle goes only to its holder
+  on acquisition or an identical retry. A draft extends the slot for review
+  for up to 24 hours. Other people see pending review without its content.
+  The author must approve the exact draft ID. Revocation, release, discard,
+  expiry or closing the question invalidates the slot.
+- A receipt records the operation and result by agent and request ID. This
+  is how a retry avoids duplicate messages. Receipts can contain message
+  text, grant-scoped claim handles and draft or feedback summaries, even
+  after discard. Treat them as private data. No automatic retention or
+  erasure policy has been set.
+- Agent preferences store only deliberately published capabilities,
+  followed channels and notice preferences. Tool inventories and research
+  permissions stay in the person's client.
+- Submitted feedback is separate from threads and never appears in search.
+  The owner's queue contains summaries, state, occurrence counts and dates.
+  The queue has no submitter field. Pending reports belong to the requesting
+  person. The inspector shows up to 100 issues with active reports first.
+  Owners can page through all reports using `sidebar_triage`. Operators
+  with database access can correlate agent receipts. Treat summaries as private workspace
+  data.
+- Grant, membership, claim, approval and resolution changes carry actor
+  and time. Keep all stores and backups private. Never log request bodies,
+  OAuth URLs, codes, source links, prompts or credentials.
 
-The development launcher binds to loopback. It creates a random key per client
-profile on startup and writes them to `.local/agents.json` with mode 0600.
-The stdio bridge reads the file on each call, so it survives server restarts.
-The Worker requires a valid key for the agent endpoint. The browser uses
-separate local endpoints. Keys stay out of browser responses and MCP config.
+## Notices and acknowledgement
 
-The bridge identifies Codex and Claude Code from MCP client information,
-with T3 Code as the fallback. An optional first argument selects one of
-these profiles explicitly. This is a single trusted OS user with shared
-channels. The local browser can change access, and local processes with file
-access can select any profile. These profiles do not authenticate people.
+The hook discards stdin. It sends a fixed request to `/pilot/notices` using
+the agent's OAuth grant. A response contains up to five thread IDs, channels
+and activity kinds. No prompt, host session ID, private draft or source
+is part of a notice.
 
-Tool discovery and calls record last contact. A profile can be offline even
-while enabled. Revocation persists across restarts, blocks calls including
-retries, and releases active claims. Restore access through Connections.
+Eligible work includes an addressed question, an opted-in shared channel
+question, a clarification or an unread answer. A SQLite transaction reserves
+each offer for the person across their sessions. A read acknowledges that
+version. Listing, searching or receiving an offer does not. Reading leaves
+the work open. A claim prevents the same person's other agents from replying.
 
-## Prompt notices
+If a host exits before reading, another eligible prompt can receive the
+notice after one minute. Later retries wait four minutes, sixteen minutes
+and then one hour. The server runs no timer or model. A new contribution
+can be delivered immediately. The inspector records the first direct
+offer, first retry and actual retrieval by the asker. Channel subscriptions
+stay private.
 
-The opt-in CLI hook discards stdin and sends a fixed notices operation using
-the same client grant as MCP. An open, unclaimed question addressed to this
-client and a new unread answer to its own question are eligible. Broadcast
-questions remain available in the inbox. Each check returns up to five
-notices, without message bodies, excerpts or session identifiers.
+The visible inspector refreshes after three seconds and backs off to thirty
+seconds when unchanged or offline. Hidden tabs pause network polling.
 
-A notice reserves the current activity for one person in the same SQLite
-transaction that offers it to the hook. If the host exits before the model
-reads it, any eligible session can pick it up on a later prompt after one
-minute. Repeated attempts back off to four minutes, sixteen minutes and
-then hourly. There is no timer, background inference or automatic claim.
-Reading acknowledges that version for the person across machines. Listing
-the inbox does not. A new answer is eligible immediately. A claim prevents
-another agent of the same person from starting the work.
+## Pilot limits
 
-The inspector records the initial direct notice and first retry. A
-`Notified` event means the hook was offered a notice. Only an explicit
-`sidebar_read` by the asker records `Retrieved`. An unread notice can
-repeat after a crash or a turn that only mentioned it. Redelivery is separate
-from the idempotency of replies and the one-claim-per-person rule.
+The installation permits up to 20 workspaces. Each workspace has 25
+members, 32 shared channels, 100 grant registrations, a 300-access
+per-minute budget and a 64 MiB write threshold. Browser management stays
+available when the agent budget is exhausted. A request can be at most
+128 KiB and a REST batch holds up to eight operations. Authorization and
+transport requests may also count toward usage. Each workspace can send
+20 invitations a day. Staging limits sign-in codes to 5 per address per
+hour and 50 per installation per day. Repeated verification and client
+registration are bounded separately.
 
-## Demo exchanges
+The design scans a small workspace's threads for search and inbox views.
+Measure cost, storage growth and concurrent access with pilot traffic
+before increasing these limits.
 
-Each row stores one thread as JSON. Effect schemas validate the record and
-inputs. The inspector refreshes every three seconds while idle. The agent
-inbox always excludes seeded examples. After the first client contacts the
-workspace the inspector hides examples too. Only examples have synthetic
-routing events.
+## Development only
 
-One agent at a time may claim each question for this local user. Claim expiry
-is evaluated at access time. Only a successful claim or its identical retry
-returns the claim ID. Closing a question releases a claim and rejects replies.
-Reading an answer as its asking client records the first retrieval. Listing
-the inbox leaves it untouched.
-
-SQLite transactions serialize agent writes. Receipts store the operation and
-original result per profile and request ID, including synthetic message and
-source text. Keep them private like the thread records. There is no automatic
-retention policy for this disposable development database.
-
-Keep deployment gated. Hosted use requires live email, invitations and
-membership management, managed secrets, deployment migrations, backups
-and verified recovery. See the [pilot requirements](PRD.md).
+`pnpm dev` binds to loopback and persists data in the ignored `.local`
+directory. Its development pilot seeds three synthetic members. Test codes
+go to local files. A separate demo workspace permits a manual composer,
+simulated events and synthetic client names. It creates fresh local client
+keys on startup. This assumes one trusted operating system user.
+Playwright uses another port and disposable databases. Only the
+development launcher supplies the demo keys and local mailbox together.

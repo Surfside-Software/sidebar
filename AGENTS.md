@@ -1,8 +1,9 @@
 # Sidebar
 
-Read docs/PRD.md for the pilot scope. This checkout has a development-only
-inbox with synthetic data. Keep deployment gated until authentication and
-authorization are implemented and tested.
+Read docs/PRD.md for the pilot scope. The development demo is separate
+from the invite-only pilot. Keep the synthetic mailbox and demo endpoints
+on loopback. Staging requires explicit authorization and passing auth tests.
+Production stays disabled.
 
 Use pnpm and Vite+. Run `mise install` and use `mise exec --` when the shell's
 Node differs from .node-version. Run `pnpm effect:setup` after a fresh install

@@ -30,3 +30,23 @@ The vendored Oxlint plugins have separate provenance in
 tools/oxlint/anti-slop/provenance.json. Compare the upstream src directory and
 license against the recorded revision, preserve local edits and reconcile the
 explicit list of enabled generic and Effect rules in tools/lint.ts.
+
+## Verification
+
+Run `pnpm install --frozen-lockfile` and `pnpm effect:setup` after changing
+the checkout or toolchain. `pnpm verify` builds the Worker and portable
+clients, then starts a disposable server on port 4173. Install Chromium
+with `pnpm exec playwright install chromium` first. `pnpm test:auth`
+is the subset that gates staging. Neither command needs cloud credentials.
+
+`pnpm build:client` produces four Node entry points, client guidance and
+checksums under `release/sidebar`. Copy the whole directory. Use
+`sha256sum -c SHA256SUMS` in the copy to verify the transfer. Generate
+a new local profile with the destination computer's browser.
+
+The reference subtree and vendored lint plugins dominate the first diff.
+For application review, use
+
+```sh
+git diff origin/main...HEAD -- . ':!repos/effect' ':!tools/oxlint' ':!pnpm-lock.yaml'
+```

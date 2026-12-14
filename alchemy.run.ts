@@ -18,7 +18,7 @@ export const Website = Cloudflare.Website.EffectUI("Website", {
     MAIL: Cloudflare.Email.SendEmail("MAIL", { allowedSenderAddresses: [from] }),
     APP_STAGE: Alchemy.Stage,
     SIDEBAR_OWNER: Config.Redacted("SIDEBAR_OWNER"),
-    SIDEBAR_HANDLE: "stephen",
+    SIDEBAR_HANDLE: Config.String("SIDEBAR_HANDLE").pipe(Config.withDefault("owner")),
     SIDEBAR_FROM: from,
     SIDEBAR_ORIGIN: "https://" + delivery.staging,
     PILOT_SECRET: Config.Redacted("SIDEBAR_SECRET"),
