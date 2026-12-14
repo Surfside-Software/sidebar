@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, writeFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile, rmdir, stat } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Option, Redacted, Schema } from "effect";
 
@@ -53,6 +54,28 @@ async function read(file: string) {
   return stored.value;
 }
 
+const busy = Schema.is(Schema.Struct({ code: Schema.Literal("EEXIST") }));
+
+/** The longest caller deadline is five seconds. Reclaim abandoned locks after a crash. */
+async function acquire(lock: string, signal: AbortSignal) {
+  while (!signal.aborted) {
+    try {
+      await mkdir(lock, { mode: 0o700 });
+
+      return;
+    } catch (error) {
+      if (!busy(error)) throw error;
+      const info = await stat(lock).catch(() => undefined);
+
+      if (info && Date.now() - info.mtimeMs > 30_000) {
+        await rmdir(lock).catch(() => undefined);
+      } else await delay(30, undefined, { signal });
+    }
+  }
+
+  signal.throwIfAborted();
+}
+
 /** Serialize refresh across the stdio adapter and any simultaneous prompt hooks. */
 export async function bearer(profile: string | undefined, signal: AbortSignal) {
   const file = profileFile(profile);
@@ -60,7 +83,7 @@ export async function bearer(profile: string | undefined, signal: AbortSignal) {
 
   if (stored.expires > Date.now() + 30000) return Redacted.make(stored.tokens.access_token);
   const lock = file + ".lock";
-  await mkdir(lock);
+  await acquire(lock, signal);
 
   try {
     const current = await read(file);
@@ -86,6 +109,6 @@ export async function bearer(profile: string | undefined, signal: AbortSignal) {
 
     return Redacted.make(tokens.value.access_token);
   } finally {
-    await rm(lock, { recursive: true, force: true });
+    await rmdir(lock);
   }
 }

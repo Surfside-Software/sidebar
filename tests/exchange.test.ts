@@ -83,3 +83,48 @@ describe("prompt eligibility", () => {
     expect(noticeFor("Codex", answer, 4)).toBeUndefined();
   });
 });
+
+describe("delivery after a failed model startup", () => {
+  const directed: Thread = {
+    ...thread,
+    to: "@sam",
+    question: { ...thread.question, author: "@avery/desk" },
+  };
+
+  it("lets only one of a person's agents see an unread notice during a lease", () => {
+    const first = noticeFor("@sam/work", directed, 100);
+
+    if (!first) return expect.fail("Missing initial notice");
+    const pending = { ...first, seen: -1 };
+    expect(noticeFor("@sam/travel", first.updated, 60099, pending)).toBeUndefined();
+    const second = noticeFor("@sam/travel", first.updated, 60100, pending);
+    expect(second?.notice).toEqual(first.notice);
+    expect(second?.retryAt).toBe(300100);
+    expect(noticeFor("@sam/work", first.updated, 60100, { ...pending, seen: 0 })).toBeUndefined();
+    expect(
+      noticeFor("@sam/work", { ...directed, to: "@sam/travel" }, 60100, pending),
+    ).toBeUndefined();
+  });
+
+  it("retries an unread answer and delivers new contributions independently", () => {
+    const first = { author: "@sam/work", time: 10, body: "First." };
+    const answered = { ...directed, replies: [first] };
+    const issued = noticeFor("@avery/desk", answered, 20);
+
+    if (!issued) return expect.fail("Missing answer");
+    expect(noticeFor("@avery/laptop", issued.updated, 25, { ...issued, seen: -1 })).toBeUndefined();
+    expect(
+      noticeFor("@avery/laptop", issued.updated, 60020, { ...issued, seen: -1 })?.notice.kind,
+    ).toBe("Answer");
+    const read = { ...issued, seen: 1 };
+    expect(noticeFor("@avery/laptop", issued.updated, 70000, read)).toBeUndefined();
+    expect(
+      noticeFor(
+        "@avery/laptop",
+        { ...issued.updated, replies: [first, { ...first, time: 25 }] },
+        26,
+        read,
+      )?.notice.kind,
+    ).toBe("Answer");
+  });
+});

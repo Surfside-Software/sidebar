@@ -12,6 +12,7 @@ import {
   type Reason,
 } from "./agents.ts";
 import {
+  activity,
   currentThread,
   exchange,
   noticeFor,
@@ -59,6 +60,15 @@ const parseAccess = Schema.decodeUnknownOption(Schema.fromJsonString(SetAccess))
 const parseKeys = Schema.decodeUnknownOption(Schema.fromJsonString(LocalKeys));
 const decodeConnection = Schema.decodeUnknownSync(Connection);
 
+const decodeProgress = Schema.decodeUnknownSync(
+  Schema.Struct({
+    seen: Schema.Int,
+    offered: Schema.Int,
+    retryAt: Schema.Int,
+    attempts: Schema.Int,
+  }),
+);
+
 const denied = (message: typeof Reason.Type, status = 409) =>
   Response.json({ message }, { status });
 
@@ -90,6 +100,13 @@ export class Workspace extends DurableObject {
       );
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS receipts (client TEXT, requestId TEXT, operation TEXT, response TEXT, PRIMARY KEY (client,requestId))",
+      );
+      this.sql.exec(
+        `CREATE TABLE IF NOT EXISTS progress (
+           owner TEXT, thread TEXT, seen INTEGER DEFAULT -1, offered INTEGER DEFAULT -1,
+           agent TEXT, retryAt INTEGER DEFAULT 0, attempts INTEGER DEFAULT 0,
+           PRIMARY KEY (owner, thread)
+         )`,
       );
 
       this.sql.exec(
@@ -139,6 +156,29 @@ export class Workspace extends DurableObject {
       .map((row) => decodeConnection({ ...row, enabled: row.enabled === 1 }));
   }
 
+  private progress(client: Client, id: string) {
+    const [row] = this.sql
+      .exec(
+        "SELECT seen,offered,retryAt,attempts FROM progress WHERE owner=? AND thread=?",
+        person(client),
+        id,
+      )
+      .toArray();
+
+    return row && decodeProgress(row);
+  }
+
+  private revoke(address: Client, now: number) {
+    this.sql.exec("UPDATE connections SET enabled=0 WHERE client=?", address);
+    this.sql.exec("UPDATE progress SET retryAt=0 WHERE agent=?", address);
+
+    for (const item of this.records()) {
+      const thread = forAgent(item, address, now);
+
+      if (thread.claim?.client === address) this.save(releaseClaim(thread, now, "Access revoked."));
+    }
+  }
+
   private snapshot() {
     const connections = this.connections();
     const threads = this.threads(Date.now());
@@ -157,14 +197,7 @@ export class Workspace extends DurableObject {
         const address = input.revoke;
 
         if (person(address) !== owner) return denied("Access denied", 403);
-        this.sql.exec("UPDATE connections SET enabled=0 WHERE client=?", address);
-
-        for (const item of this.records()) {
-          const thread = forAgent(item, address, now);
-
-          if (thread.claim?.client === address)
-            this.save(releaseClaim(thread, now, "Access revoked."));
-        }
+        this.revoke(address, now);
       }
 
       return Response.json({
@@ -228,10 +261,22 @@ export class Workspace extends DurableObject {
       for (const row of this.records().reverse()) {
         if (isSample(row.id) || !visibleTo(row, client)) continue;
         const thread = forAgent(row, client, now);
-        const pending = noticeFor(client, thread, now);
+        const pending = noticeFor(client, thread, now, this.progress(client, row.id));
 
         if (!pending) continue;
-        this.save(pending.updated);
+
+        if (pending.updated !== thread) this.save(pending.updated);
+        this.sql.exec(
+          `INSERT INTO progress(owner,thread,offered,agent,retryAt,attempts) VALUES (?,?,?,?,?,?)
+           ON CONFLICT(owner,thread) DO UPDATE SET offered=excluded.offered,agent=excluded.agent,
+           retryAt=excluded.retryAt,attempts=excluded.attempts`,
+          person(client),
+          row.id,
+          pending.offered,
+          client,
+          pending.retryAt,
+          pending.attempts,
+        );
         notices.push(pending.notice);
 
         if (notices.length === 5) break;
@@ -283,6 +328,15 @@ export class Workspace extends DurableObject {
     const updated = exchange(client, op, existing, now, crypto.randomUUID());
 
     if (updated instanceof AgentError) return denied(updated.message);
+
+    if (Operation.guards.Read(op))
+      this.sql.exec(
+        `INSERT INTO progress(owner,thread,seen) VALUES (?,?,?)
+         ON CONFLICT(owner,thread) DO UPDATE SET seen=excluded.seen`,
+        person(client),
+        updated.id,
+        activity(updated),
+      );
 
     if (updated !== existing) this.save(updated);
 
@@ -349,13 +403,8 @@ export class Workspace extends DurableObject {
       if (Option.isNone(access)) return denied("Invalid request", 400);
       const { client, enabled } = access.value;
       this.ctx.storage.transactionSync(() => {
-        this.sql.exec("UPDATE connections SET enabled=? WHERE client=?", Number(enabled), client);
-
-        if (!enabled)
-          for (const thread of this.threads(time)) {
-            if (thread.claim?.client === client)
-              this.save(releaseClaim(thread, time, "Access revoked."));
-          }
+        if (enabled) this.sql.exec("UPDATE connections SET enabled=1 WHERE client=?", client);
+        else this.revoke(client, time);
       });
 
       return this.snapshot();

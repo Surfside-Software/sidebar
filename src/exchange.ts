@@ -67,40 +67,79 @@ export function currentThread(thread: Thread, time: number): Thread {
   return thread.claim && thread.claim.expires <= time ? releaseClaim(thread, time, "") : thread;
 }
 
-/** A prompt can surface directed work or a first answer, without claiming or reading it. */
-export function noticeFor(client: Client, thread: Thread, time: number) {
+/** Each new answer has its own read position. Notices and reads never claim work. */
+export function activity(thread: Thread) {
+  return thread.replies.length;
+}
+
+export interface Progress {
+  readonly seen: number;
+  readonly offered: number;
+  readonly retryAt: number;
+  readonly attempts: number;
+}
+
+/** A hook can fail after receiving the response. Reserve briefly, then retry on a later prompt. */
+export function noticeFor(
+  client: Client,
+  thread: Thread,
+  time: number,
+  progress?: Progress,
+  following = false,
+) {
+  if (thread.closed || thread.claim) return;
+
+  const version = activity(thread);
+  const owner = person(client);
+  const asking = person(thread.question.author) === owner;
+  const answer = thread.replies.at(-1);
+  const broadcast = !thread.to && !asking && following;
+
+  if (asking) {
+    if (!answer || person(answer.author) === owner) return;
+
+    if (thread.events?.some((event) => event.action === "Retrieved" && event.time >= answer.time))
+      return;
+  } else {
+    if (!broadcast && !addressedTo(thread.to, client)) return;
+
+    if (thread.replies.some((reply) => person(reply.author) === owner)) return;
+  }
+
+  // Another person's contribution doesn't generate a new question for channel followers.
+  const offered = asking ? version : 0;
+
   if (
-    thread.closed ||
-    thread.claim ||
-    thread.events?.some(
-      (event) =>
-        person(event.actor) === person(client) &&
-        (event.action === "Notified" || event.action === "Retrieved"),
-    )
+    progress &&
+    (progress.seen >= offered || (progress.offered === offered && time < progress.retryAt))
   )
     return;
 
-  const answered = thread.replies.length > 0;
-
-  if (
-    answered ? person(thread.question.author) !== person(client) : !addressedTo(thread.to, client)
-  )
-    return;
+  const attempts = progress?.offered === offered ? progress.attempts + 1 : 1;
+  const retryAt = time + Math.min(3_600_000, 60_000 * 4 ** Math.min(3, attempts - 1));
 
   const notice: Notice = {
     id: thread.id,
     channel: thread.channel,
-    kind: answered ? "Answer" : "Question",
+    kind: asking ? "Answer" : "Question",
   };
 
-  const updated = append(thread, {
-    time,
-    actor: client,
-    action: "Notified",
-    detail: notice.kind + " notice issued to a prompt hook.",
-  });
+  // Keep channel subscriptions private and bound the public timeline on repeated failure.
+  const updated =
+    broadcast || attempts > 2
+      ? thread
+      : append(thread, {
+          time,
+          actor: client,
+          action: "Notified",
+          detail:
+            notice.kind +
+            (attempts === 1
+              ? " notice issued to a prompt hook."
+              : " notice retried after no read."),
+        });
 
-  return { notice, updated };
+  return { notice, updated, offered, attempts, retryAt };
 }
 
 /** Apply a validated operation after access and replay checks, without side effects. */
@@ -139,7 +178,9 @@ export function exchange(
     if (
       person(thread.question.author) !== person(client) ||
       !thread.replies.length ||
-      thread.events?.some((event) => event.action === "Retrieved")
+      thread.events?.some(
+        (event) => event.action === "Retrieved" && event.time >= (thread.replies.at(-1)?.time ?? 0),
+      )
     )
       return thread;
 

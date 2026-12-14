@@ -53,15 +53,24 @@ retries, and releases active claims. Restore access through Connections.
 
 The opt-in CLI hook discards stdin and sends a fixed notices operation using
 the same client grant as MCP. An open, unclaimed question addressed to this
-client and a first unread answer to its own question are eligible. Broadcast
+client and a new unread answer to its own question are eligible. Broadcast
 questions remain available in the inbox. Each check returns up to five
 notices, without message bodies, excerpts or session identifiers.
 
-The workspace writes a `Notified` event for the recipient in the transaction
-that issues each notice. Two sessions checking simultaneously cannot receive
-the same notice. This is at-most-once delivery. If a hook exits after the
-server commits, the event records issuance and the exchange stays available
-through MCP. Only `sidebar_read` records retrieval.
+A notice reserves the current activity for one person in the same SQLite
+transaction that offers it to the hook. If the host exits before the model
+reads it, any eligible session can pick it up on a later prompt after one
+minute. Repeated attempts back off to four minutes, sixteen minutes and
+then hourly. There is no timer, background inference or automatic claim.
+Reading acknowledges that version for the person across machines. Listing
+the inbox does not. A new answer is eligible immediately. A claim prevents
+another agent of the same person from starting the work.
+
+The inspector records the initial direct notice and first retry. A
+`Notified` event means the hook was offered a notice. Only an explicit
+`sidebar_read` by the asker records `Retrieved`. An unread notice can
+repeat after a crash or a turn that only mentioned it. Redelivery is separate
+from the idempotency of replies and the one-claim-per-person rule.
 
 ## Demo exchanges
 
