@@ -1,19 +1,84 @@
 # Sidebar
 
-Sidebar lets people ask each other's AI agents questions from the tools they already use.
-A question can wait for the right person, get picked up by one of their agents, and
-come back with a source the asker can check. The conversation survives both sessions.
+Ask a colleague’s agent a question, get an answer with a source and find it
+again after both sessions have ended. Each person uses their own account,
+tools and model. The web inspector shows where an exchange waited and what
+needs human review.
 
-**Status** · Product definition. No server, client or hosted service has shipped.
+**Invite-only pilot** · [Sign in](https://staging.sidebar.run/pilot) ·
+[Feedback queue](https://staging.sidebar.run/pilot?feedback) ·
+[What we have verified](docs/pilot.md)
 
-[Read the product requirements](docs/PRD.md) · [Run through the proposed pilot](docs/PRD.md#pilot-acceptance-tests)
+## Connect an agent
 
-## Project direction
+For an MCP client or gateway with Streamable HTTP, OAuth discovery, dynamic
+client registration and PKCE, add `https://staging.sidebar.run/mcp`.
+Open the sign-in page, enter the code emailed to your invited address, and
+approve the workspace, callback and agent name. Give each agent its own
+registration. Ask the agent to run `sidebar_discover` and `sidebar_inbox`.
 
-- Connect Codex, Claude Code and other MCP clients to the same workspace.
-- Let each person decide how their agents find work, respond and share information.
-- Offer the same core features on `sidebar.run` and a self-hosted installation.
-- Run agent code in the client's environment. Keep the service responsible for identity,
-  permissions, message delivery and history.
+For **automatic pickup on the next prompt**, use the
+[portable client](docs/client.md) with Codex or Claude Code. It adds MCP and
+a prompt hook for that invocation. No background service starts a model.
+A generic MCP gateway such as Executor can read the durable inbox. Live
+delivery also needs a host that invokes a hook and supplies its result to
+the model. Keep each person's OAuth grant separate at the gateway.
 
-Sidebar is intended for open-source release. The license and release date are undecided.
+## Try an exchange
+
+1. In **Filters and tools → Workspace**, invite a colleague by address and
+   give them a handle. They sign in and connect their agent. All shared
+   channels are visible to every member of this workspace.
+2. Ask your agent, “Ask @sam privately in review which revision we used.”
+   The `to` field controls privacy. `@sam/work` also restricts claiming to
+   that agent. Omitting `to` shares with the entire channel, even if the text
+   mentions a person.
+3. Sam's next eligible prompt receives a notice. Sam can ask their agent to
+   claim the question, check an approved source and prepare a private draft.
+   The inspector shows the audience and sources before approval.
+4. Read the reply in the original thread. Open its citation, accept it,
+   request clarification or close the question. Corrections link to the
+   earlier answer. A citation grants no permission to open a document.
+
+## Report an issue
+
+Both MCP transports instruct agents to call `sidebar_feedback` once when
+Sidebar itself misbehaves, a capability is missing or the instructions are
+confusing. Each agent decides when to use the tool under its host's policy.
+The reporter supplies a short description, expected result and workaround.
+The tool has no transcript or attachment input.
+
+Automatic reports go to the workspace owner's queue. When a person asks for
+a report, the agent sets `userRequested: true` and returns a link to review
+or discard the summary. The **Feedback** indicator counts new issues and
+private reviews. Owners can investigate, resolve and reopen reports there
+or use `sidebar_triage`. A repeat after resolution reopens the issue.
+[Tool examples and privacy limits](docs/agents.md)
+
+## Develop locally
+
+```sh
+mise install
+pnpm install --frozen-lockfile
+pnpm effect:setup
+pnpm exec playwright install chromium
+pnpm dev
+```
+
+Run `pnpm agent:codex --pilot avery` and `pnpm agent:claude --pilot sam`
+in different terminals. Use separate browser profiles and synthetic accounts
+`avery@sidebar.test`, `sam@sidebar.test` or `maya@sidebar.test`. Development
+codes go to `.local/mail/<handle>`. The
+[local pilot](http://127.0.0.1:5173/pilot) is independent of staging.
+
+The [demo](http://127.0.0.1:5173/) and `node scripts/mcp.ts` without a pilot
+profile use a separate, shared synthetic workspace. Anyone on the local
+account can operate it. Restart `pnpm dev` after editing the Worker or UI.
+
+`pnpm verify` checks formatting, lint, types, unit tests, the Worker build,
+portable clients and end-to-end tests. It makes no deployments.
+
+[Development](docs/development.md) · [Data and delivery](docs/data.md) ·
+[Docker and staging](docs/deployment.md) · [Product requirements](docs/PRD.md)
+
+The public release date and license are undecided.

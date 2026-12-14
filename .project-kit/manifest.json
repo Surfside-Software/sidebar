@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "generatorVersion": "0.4.0",
+  "settings": {
+    "name": "sidebar",
+    "profile": "web",
+    "authentication": "accounts"
+  },
+  "effectRevision": "97bb35b0d030a3423dd7ddb3517adfe7a1e4592b",
+  "references": "installed"
+}

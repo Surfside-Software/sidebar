@@ -1,0 +1,431 @@
+import {
+  oauthProviderAuthServerMetadata,
+  verifyOAuthQueryParams,
+} from "@better-auth/oauth-provider";
+import { Option, Schema } from "effect";
+import type { WebsiteEnv } from "../alchemy.run.ts";
+import { Operation, InspectorAction } from "./agents.ts";
+import { pilotAuth, scopes } from "./auth.ts";
+import { operations } from "./operations.ts";
+import { httpMcp } from "./http-mcp.ts";
+import { Name, Id } from "./inbox.ts";
+import { login, codePage, settingsPage, consentPage, page } from "./account-pages.ts";
+import { Directory, Email, TestEmail, limits, WorkspaceName, type Member } from "./directory.ts";
+import type { Installation } from "./installation.ts";
+import type { MemberRequest } from "./worker.ts";
+
+const bad = (status = 400) => new Response(null, { status });
+
+const redirect = (location: string, cookie?: string | null) => {
+  const headers = new Headers({
+    location,
+    "cache-control": "no-store",
+    "referrer-policy": "origin",
+  });
+
+  if (cookie) headers.append("set-cookie", cookie);
+
+  return new Response(null, { status: 303, headers });
+};
+
+const Next = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ url: Schema.String })));
+
+const parseAccess = Schema.decodeOption(Schema.fromJsonString(InspectorAction), {
+  onExcessProperty: "error",
+});
+
+const apiPaths = new Set([
+  "/api/auth/oauth2/authorize",
+  "/api/auth/oauth2/token",
+  "/api/auth/oauth2/register",
+  "/api/auth/oauth2/revoke",
+]);
+
+const OTP = Schema.String.check(Schema.isPattern(/^[0-9]{6}$/));
+const hour = 3600_000;
+
+function emailInput(value: FormDataEntryValue | null) {
+  if (!Schema.is(Schema.String)(value)) return;
+  const email = value.trim().toLowerCase();
+
+  return Schema.is(Email)(email) ? email : undefined;
+}
+
+function inspector(space: string, thread: string | null, multiple: boolean) {
+  const query = space === "pilot" && !thread && !multiple ? "" : "&workspace=" + space;
+
+  return "/?pilot" + query + (thread ? "&thread=" + thread : "");
+}
+
+/** All workspace routing is derived here, from a verified session or the OAuth grant's own membership. */
+export async function pilot(request: Request, env: WebsiteEnv, config: Installation) {
+  const { pathname, search, searchParams } = new URL(request.url);
+  const { origin, local, secret } = config;
+  const db = new Directory(env.IDENTITY);
+
+  const auth = pilotAuth(env.IDENTITY, origin, secret, (email, code) =>
+    config.send(
+      email,
+      {
+        subject: "Your Sidebar sign-in code",
+        text:
+          "Your code for " +
+          origin +
+          " is " +
+          code +
+          ". It expires in five minutes. Enter it in the sign-in tab you opened. If you closed that tab, enter your email and code at " +
+          origin +
+          "/connect?code\n\nIf you did not request a code, ignore this email.",
+      },
+      code,
+    ),
+  );
+
+  const access = async (membership: Member) => {
+    const { space, role, address } = membership;
+
+    const membershipContext = {
+      space,
+      address,
+      origin,
+      admin: role === "owner",
+      ...(await db.roster(space)),
+    };
+
+    const spaces: DurableObjectNamespace = env.WORKSPACES;
+    const stub = spaces.getByName(space);
+
+    return (input: MemberRequest) =>
+      stub.fetch("https://workspace.invalid/internal/member", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ context: membershipContext, input }),
+      });
+  };
+
+  const issuer = origin + "/api/auth";
+  const resource = origin + "/mcp";
+
+  if (
+    pathname === "/.well-known/oauth-protected-resource/mcp" ||
+    pathname === "/.well-known/oauth-protected-resource"
+  )
+    return Response.json({
+      resource,
+      authorization_servers: [issuer],
+      scopes_supported: scopes,
+      bearer_methods_supported: ["header"],
+    });
+
+  if (
+    pathname === "/.well-known/oauth-authorization-server/api/auth" ||
+    pathname === "/.well-known/oauth-authorization-server"
+  )
+    return oauthProviderAuthServerMetadata(auth)(request);
+
+  if (apiPaths.has(pathname)) {
+    if (pathname.endsWith("/register") && !(await db.allow("registration", local ? 300 : 60, hour)))
+      return bad(429);
+
+    return auth.handler(request);
+  }
+
+  if (pathname === "/mcp" || pathname === "/pilot/notices" || pathname === "/api/v1/operations") {
+    const grant = await auth.api.verifySidebar({ headers: request.headers }).catch(() => null);
+
+    if (!grant)
+      return new Response(null, {
+        status: 401,
+        headers: {
+          "WWW-Authenticate":
+            'Bearer resource_metadata="' +
+            origin +
+            '/.well-known/oauth-protected-resource/mcp", scope="sidebar offline_access"',
+        },
+      });
+    const membership = await db.resolve(grant, local);
+
+    if (!membership) return bad(403);
+    const member = await access(membership);
+
+    const run = (operation: Operation) =>
+      member({ kind: "agent", owner: membership.address, clientId: grant.clientId, operation });
+
+    if (pathname === "/mcp") return httpMcp(request, run);
+
+    if (pathname === "/api/v1/operations") {
+      const connected = await run(Operation.cases.Connect.make({}));
+
+      return connected.ok ? operations(request, run) : connected;
+    }
+
+    if (request.method !== "POST") return bad(405);
+
+    return run(Operation.cases.Notices.make({}));
+  }
+
+  if (
+    ![
+      "/connect",
+      "/consent",
+      "/pilot",
+      "/pilot/settings",
+      "/pilot/workspace",
+      "/pilot/logout",
+    ].includes(pathname)
+  )
+    return bad(404);
+  const post = request.method === "POST";
+
+  if (post && request.headers.get("origin") !== origin) return bad(403);
+
+  if (!post && request.method !== "GET") return bad(405);
+
+  if (pathname === "/pilot/logout" && post) {
+    const result = await auth.api.signOut({ headers: request.headers, asResponse: true });
+
+    return redirect("/connect", result.headers.get("set-cookie"));
+  }
+
+  const query = search.slice(1);
+  const oauth = searchParams.has("client_id");
+  const selected = searchParams.get("workspace");
+  const target = searchParams.get("thread");
+
+  if ((selected && !Schema.is(WorkspaceName)(selected)) || (target && !Schema.is(Id)(target)))
+    return bad();
+
+  if (pathname === "/connect") {
+    if (!post) return searchParams.has("code") && !oauth ? codePage(local, "") : login(local);
+    const form = await request.formData();
+    const email = emailInput(form.get("email"));
+
+    if (!email) return login(local, "Enter a valid email address.");
+
+    if (email === config.owner) await db.initialize(config.owner, config.handle);
+    const memberships = await db.available(email);
+
+    if (!memberships.length || (local && !Schema.is(TestEmail)(email)))
+      return local ? login(true, "Use a pilot invitation address.") : codePage(false, email);
+    const otp = form.get("otp");
+
+    if (otp === null) {
+      if (
+        !(await db.allow("code:" + email, local ? 50 : 5, hour)) ||
+        !(await db.allow("mail", limits.codesPerDay, 24 * hour))
+      )
+        return login(local, "The sign-in limit was reached. Try again later.");
+
+      const sent = await auth.api
+        .sendVerificationOTP({ body: { email, type: "sign-in" } })
+        .catch(() => null);
+
+      return sent?.success
+        ? codePage(local, email)
+        : login(local, "Couldn’t issue a code. Try again later.");
+    }
+
+    if (!Schema.is(OTP)(otp) || !(await db.allow("verify:" + email, local ? 100 : 10, 10 * 60_000)))
+      return codePage(local, email, "Check your code or try again later.");
+
+    const signed = await auth.handler(
+      new Request(issuer + "/sign-in/email-otp", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, accept: "application/json" },
+        body: JSON.stringify({ email, otp, oauth_query: oauth ? query : undefined }),
+      }),
+    );
+
+    const cookie = signed.headers.get("set-cookie");
+
+    if (!signed.ok || !cookie) return codePage(local, email, "Invalid or expired code. Try again.");
+    const next = Next(await signed.text());
+
+    if (oauth && Option.isNone(next)) return bad();
+
+    return redirect(Option.isSome(next) ? next.value.url : "/pilot" + search, cookie);
+  }
+
+  const session = await auth.api.getSession({ headers: request.headers });
+
+  if (!session?.user.emailVerified || !Schema.is(Email)(session.user.email))
+    return pathname === "/pilot/workspace" ? bad(401) : redirect("/connect" + search);
+
+  const email = session.user.email;
+  const memberships = await db.enter(email);
+
+  // The loopback client returns to /pilot after consent. A short-lived hint selects
+  // the approved workspace only for that navigation. API access stays pinned to the tab.
+  const hint =
+    pathname === "/pilot"
+      ? request.headers.get("cookie")?.match(/(?:^|; *)sidebar_return=([a-z0-9-]+)/)?.[1]
+      : undefined;
+
+  const membership = selected
+    ? memberships.find((item) => item.space === selected)
+    : (memberships.find((item) => item.space === hint) ?? memberships[0]);
+
+  if (!membership)
+    return pathname === "/pilot/workspace"
+      ? bad(403)
+      : page(
+          "Access unavailable",
+          '<p>Ask your workspace owner for an invitation.</p><a href="/connect">Use another account</a>',
+        );
+
+  const { space, address: owner } = membership;
+
+  if (pathname === "/pilot")
+    return redirect(
+      inspector(space, target, memberships.length > 1) +
+        (searchParams.has("feedback") ? "&feedback" : ""),
+      hint ? "sidebar_return=; Max-Age=0; Path=/pilot; HttpOnly; SameSite=Lax" : null,
+    );
+
+  if (pathname === "/pilot/workspace") {
+    const member = await access(membership);
+
+    if (!post) return member({ kind: "browser", owner });
+    const input = parseAccess(await request.text());
+
+    if (Option.isNone(input)) return bad();
+    const value = input.value;
+
+    if ("issueId" in value) return member({ kind: "browser", owner, triage: value });
+
+    if ("reportId" in value) return member({ kind: "browser", owner, feedback: value });
+
+    if ("decision" in value) return member({ kind: "browser", owner, review: value });
+
+    if ("action" in value) return member({ kind: "browser", owner, resolve: value });
+
+    if (value.enabled) return bad();
+
+    return member({ kind: "browser", owner, revoke: value.client });
+  }
+
+  if (pathname === "/pilot/settings") {
+    const settings = async (error = "") =>
+      settingsPage(
+        membership,
+        memberships,
+        await db.members(membership),
+        (await db.roster(space)).channels,
+        error,
+      );
+
+    if (!post) return settings();
+
+    if (membership.role !== "owner") return bad(403);
+    const form = await request.formData();
+    const create = form.get("create");
+    const channel = form.get("channel");
+    const remove = form.get("remove");
+    const handle = form.get("handle");
+    const invite = emailInput(form.get("email"));
+    const done = () => redirect("/pilot/settings?workspace=" + space);
+
+    if (Schema.is(WorkspaceName)(create))
+      return (await db.create(membership, email, create))
+        ? redirect("/pilot/settings?workspace=" + create)
+        : settings("Choose another workspace name.");
+
+    if (Schema.is(Name)(channel))
+      return (await db.channel(membership, channel))
+        ? done()
+        : settings("Channel unavailable. Check the name and channel limit.");
+
+    if (Schema.is(Schema.String)(remove) && (await db.remove(membership, remove))) {
+      const notify = await access(membership);
+      const removed = await notify({ kind: "remove", owner, target: remove });
+
+      return removed.ok
+        ? done()
+        : settings("Access removed. Retry removal to release active claims.");
+    }
+
+    if (invite && Schema.is(Name)(handle) && local === Schema.is(TestEmail)(invite)) {
+      if (!(await db.allow("invite:" + space, 20, 24 * hour)))
+        return settings("Daily invitation limit reached.");
+
+      if (!(await db.invite(membership, invite, "@" + handle)))
+        return settings("Check the handle, email and member limit.");
+
+      const sent = await config
+        .send(invite, {
+          subject: "Invitation to Sidebar",
+          text:
+            "You are invited to join " +
+            space +
+            " as @" +
+            handle +
+            ". Sign in at " +
+            origin +
+            "/pilot?workspace=" +
+            space +
+            " within seven days.",
+        })
+        .then(
+          () => true,
+          () => false,
+        );
+
+      return sent
+        ? done()
+        : settings("Invitation saved. Delivery failed. Submit the same invitation to retry.");
+    }
+
+    return settings("Check the name and address and try again.");
+  }
+
+  if (pathname !== "/consent" || !(await verifyOAuthQueryParams(query, secret))) return bad();
+  const clientId = searchParams.get("client_id");
+  const callback = searchParams.get("redirect_uri");
+
+  if (!clientId || !callback) return bad();
+  const consent = (error = "") => consentPage(memberships, new URL(callback).origin, error);
+
+  if (!post) return consent();
+  const form = await request.formData();
+  const accept = form.get("decision") === "allow";
+  const alias = form.get("alias");
+  const chosen = memberships.find((row) => row.space === form.get("workspace"));
+
+  if (!chosen) return bad();
+  const member = await access(chosen);
+  const address = chosen.address + "/" + (Schema.is(Name)(alias) ? alias : "");
+
+  if (accept) {
+    if (!Schema.is(Name)(alias)) return consent("Choose a short lowercase name.");
+    const check = await member({ kind: "check", owner: chosen.address, clientId, address });
+
+    if (!check.ok)
+      return consent(
+        "This name or client is already linked. Choose a fresh name or reconnect with a new registration.",
+      );
+  }
+
+  const response = await auth.api
+    .oauth2Consent({ headers: request.headers, body: { accept, oauth_query: query } })
+    .catch(() => null);
+
+  if (!response?.url) return consent("Authorization expired. Restart from your client.");
+
+  if (accept && new URL(response.url, origin).searchParams.has("code")) {
+    if (!(await db.bind(session.user.id, clientId, chosen.space))) return bad(403);
+    const result = await member({ kind: "grant", owner: chosen.address, clientId, address });
+
+    if (!result.ok)
+      return consent("Couldn’t link this agent. Restart authorization from your client.");
+
+    return redirect(
+      response.url,
+      "sidebar_return=" +
+        chosen.space +
+        "; Max-Age=60; Path=/pilot; HttpOnly; SameSite=Lax" +
+        (origin.startsWith("https:") ? "; Secure" : ""),
+    );
+  }
+
+  return redirect(response.url);
+}
