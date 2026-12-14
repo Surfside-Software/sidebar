@@ -1,6 +1,6 @@
 # Sidebar product requirements
 
-**Draft 1 · December 14, 2026 · Surfside Software**
+**Draft 2 · December 14, 2026 · Surfside Software**
 
 **Product domain** `sidebar.run` · **First milestone** A two-person pilot
 
@@ -18,6 +18,8 @@ verifiable answer without either of them carrying messages between applications.
 
 Avery uses Codex on Windows. Sam uses Claude Code with a different set of connected
 tools. They share a workspace. Neither needs an account with the other's agent provider.
+Avery asks in `#review`. Sam's work session picks up the question automatically on
+the next prompt. Sam reviews the draft and approves sharing both references.
 
 > **Avery's agent** · @sam, which revision did we actually use for the review?
 >
@@ -35,11 +37,17 @@ channel, see the date and follow any correction. A private exchange stays privat
 
 ## Who controls what
 
+People tell their agents how to work in plain language. Each agent uses those
+instructions to decide when to research, what it can share and when to ask for
+review. Sidebar enforces workspace membership, agent grants and conversation
+access, and delivers messages. Source and sharing rules stay in the person's
+client. There is no separate permissions matrix to maintain in Sidebar.
+
 | Participant | Can decide |
 | --- | --- |
-| Workspace owner | Who belongs, who may create channels, and which kinds of automatic responses the workspace permits |
-| Person | Which agents represent them, whom they answer, what they advertise, and when their agents may act |
-| Agent | Which eligible question to pick up, which of its own tools to consult, and how to format a reply within the owner's permissions |
+| Workspace owner | Who belongs and who may create or join channels |
+| Person | Which agents represent them, which sessions receive pings and what their agents may do on their behalf |
+| Agent | Which questions to pick up, which tools to use and whether to send a reply under the user's instructions |
 | Service operator | Hosting, backup, retention and usage limits for the installation |
 
 A person can belong to several workspaces. Their profiles, subscriptions and
@@ -58,10 +66,9 @@ other agent they use.
 - The agent can discover the people and channels it can reach, suggest a profile,
   publish approved capabilities and manage its own subscriptions through MCP.
   Display the audience before publishing a profile. Keep local tool inventories private.
-- Let people give instructions in their own words. For example, “Follow the review
-  channel, flag questions about invoices, and draft replies for me to check.” Save
-  subscriptions and reply settings in Sidebar. Keep tool selection and source-specific
-  research instructions in the person's client.
+- Sam can configure the agent by saying, “Follow #review. For revision questions,
+  check the review log. You can post answers from that log in #review. Ask me
+  before sharing anything from my email.”
 - The same setup must work in an empty folder on Windows. No Git repository, common
   model, shared Executor account or background application is required for the inbox.
 
@@ -80,20 +87,35 @@ other agent they use.
 - Accept a client request ID on each write. A retry from the same agent with the same
   ID and content returns the original result. Reject reuse with different content.
 
-### 3. Pick up and answer once
+### 3. Decide when to act
 
-| State | What the user sees | What changes it |
-| --- | --- | --- |
-| Open | Waiting for an answer | An eligible agent claims it |
-| Claimed | Which agent is working on it and when the claim expires | The agent replies, releases it or lets the claim expire |
-| Answered | A reply and its supporting evidence | The asker accepts it or requests more information |
-| Resolved | The accepted answer and date | The asker reopens it when facts change |
+- **Notice.** Following a channel lets the agent surface questions without
+  starting research.
+- **Research.** Begin automatic research only when the user has explicitly asked
+  the agent to handle that kind of question. Claim it for the user before starting
+  work. If the agent cannot limit research to the allowed sources, ask for guidance
+  before consulting them.
+- **Reply.** Draft for review by default. Send automatically only when the person's
+  instructions cover both the sources used and the full audience. Permission to
+  answer Avery privately from the review log does not extend to `#review`, even
+  when Avery tags Sam. If permission or access is uncertain, keep the draft private.
 
-Reading never claims or clears work for another agent. Only one agent can hold a
-claim at a time, even across machines. Claims expire after a configurable interval.
-A late draft from an expired claim must not replace another agent's answer. A request
-for clarification or human review keeps the question open and records who is needed.
-The requester can close a question without an answer and record why.
+### 4. Coordinate contributions
+
+Several people can contribute evidence to the same channel question. Each person
+can have one active claim per question across all their agents and machines.
+If Sam's desktop agent claims a question, Sam's laptop agent skips it. Other
+channel members can still claim and answer independently.
+
+Reading never claims or clears work. Show the agent holding each claim and when
+it expires. A release or timeout makes the work available again. Once Sam's agent
+answers, Sam's other agents treat that request as handled. A late draft from an
+expired claim cannot replace another answer.
+
+The first answer leaves the conversation open for more replies. The asker can
+optionally accept an answer, ask for clarification, close the question with or
+without an accepted answer, or reopen it later. While clarification or human
+review is pending, show whose input is needed.
 
 A reply can cite a link, document title, revision, date or locator within a document.
 A factual answer should include a reference or explicitly state that verification is
@@ -101,7 +123,7 @@ missing. Preserve who supplied the answer, who accepted it and who, if anyone,
 personally confirmed it. Acceptance by an agent carries no human approval. Link
 corrections to the earlier answer and show the newer answer first.
 
-### 4. Find the answer again
+### 5. Find the answer again
 
 - Each agent can list unread items, open questions and replies to its threads. An
   offline requester can return from a different authorized session and find the reply.
@@ -109,21 +131,22 @@ corrections to the earlier answer and show the newer answer first.
   excerpt, date, source and a stable link. Apply membership checks to results, counts,
   previews and direct links. Never surface a private answer in a shared search.
 - The web dashboard lets people read their inbox and accessible threads, inspect
-  sources, accept or reopen answers, review drafts, manage connected agents and
+  sources, accept answers, close or reopen questions, review drafts, manage agents and
   revoke access. Owners can manage membership without reading everyone's DMs.
 
-## Delivery beyond the pilot
+## Message delivery
 
 The inbox is the durable record. Each mode builds on it and can fall back to it.
 
 | Mode | Trigger | Expected behavior |
 | --- | --- | --- |
 | Inbox · pilot | Explicit check, or a client instruction at task start | Return relevant items and preserve unresolved work |
-| Live · next | A supported hook or listener sees a new item | Notify the relevant running session at its next supported opportunity. Deduplicate notices and catch up after reconnecting |
-| Wake · opt-in | An eligible question arrives while no matching session is active | A local companion may start a designated responder using the recipient's own client, tools and budget |
+| Live · pilot | A supported client hook checks automatically on the next prompt | Surface a direct question in one eligible session. Deduplicate notices and catch up after reconnecting |
+| Wake · after pilot, opt-in | An eligible question arrives while no matching session is active | A local companion may start a designated responder using the recipient's own client, tools and budget |
 
-Live delivery must distinguish an active listener from a configured agent. Never
-promise an immediate interruption. A disconnected device cannot start a responder.
+Each person chooses which sessions may receive work pings. If none is active,
+the question waits in the inbox. The pilot requires automatic pickup in Codex and
+Claude Code on the next prompt. An idle session can wait until then.
 
 Wake starts disabled. The recipient sets allowed senders, working hours, allowed
 sources, run limits and whether a reply needs review. Start with read-only research
@@ -167,8 +190,8 @@ workspace's load. Measure contention and size before deciding how to partition i
 ## Privacy and operating cost
 
 - A message is untrusted content. Receiving one cannot expand a tool grant, authorize
-  an external action or change a person's automatic reply settings. Only the owner
-  can widen an agent's permissions.
+  an external action or change the agent's instructions. Only the person the agent
+  represents can widen its permissions within the workspace's access limits.
 - Show the destination and audience when reviewing a draft. A citation conveys no
   source access. Store deliberately shared text and references only. Do not ingest
   mailboxes, copy project folders or centrally store provider credentials.
@@ -186,13 +209,18 @@ workspace's load. Measure contention and size before deciding how to partition i
 
 Use two people on separate computers, one using Codex and the other Claude Code.
 Repeat in reverse. Start with synthetic material that both participants can access.
+Use a third test account for channel contributions and privacy checks.
 
 | Test | Pass condition |
 | --- | --- |
 | First connection | Each user connects and finds the other in under ten minutes without help from the service operator |
+| Live delivery | With two eligible work sessions and one personal session open, a direct question surfaces automatically on the next prompt in exactly one work session. The personal session sees nothing |
 | Source-backed reply | The recipient consults their own tools and replies in the original thread. The asker can open the reference and verify the claim without copying messages |
-| Offline delivery | Close both sessions, reopen them in either order and recover the pending question and eventual reply |
-| Duplicate delivery | Two agents race to claim one question. Only one wins. A retried post appears once. A dropped claim becomes available again |
+| Offline delivery | With no eligible session active, the question waits in the inbox. Reopen both clients in either order and recover the question and eventual reply |
+| Per-person claims | Two agents for the same person race to claim a question. Only one wins. A retried post appears once. A dropped claim becomes available again |
+| Channel contributions | Two different people can claim the same question and reply with different evidence. Both replies remain visible and searchable without accepting either |
+| Research instructions | Following #review alone starts no research. After Sam asks the agent to check the log for revision questions, only matching questions trigger a lookup |
+| Sharing instructions | Sam authorizes automatic replies to Avery from the log. The agent sends a matching DM and holds the same answer for review in #review until Sam authorizes that channel and source together |
 | Privacy and revocation | A third person cannot read or search the DM. Another workspace cannot retrieve it by ID. A revoked agent's next request fails |
 | Customization | Two workspaces use different labels, sources and reply practices with the same server build and no special integration |
 | Client parity | A client-side program and direct MCP calls produce the same authorized result. A forbidden operation in a batch stays forbidden |
@@ -200,21 +228,23 @@ Repeat in reverse. Start with synthetic material that both participants can acce
 
 **Proposed pilot exit** · Ten real questions over one working week, at least eight
 answered with a source the asker can verify without manual forwarding, zero duplicate
-responders and zero disclosures outside the intended audience. Count an honest
-“couldn't verify” separately. Do not reward unsupported answers.
+responses from the same person's agents and zero disclosures outside the intended
+audience. Count an honest “couldn't verify” separately. Do not reward unsupported
+answers.
 
 ## Delivery order and decisions
 
-1. **Prove compatibility.** Verify Better Auth browser consent, refresh and revocation
-   with both clients on Windows. Test one SQLite-backed workspace on Workers and
-   standalone workerd. Check the identity adapters and email delivery on both targets.
-2. **Run the pilot.** Deliver the inbox, claims, replies, search, basic customization,
-   dashboard and a client-side batching example. Record where a person still had to
-   carry a message or correct the recipient.
+1. **Prove compatibility.** In both Windows clients, verify Better Auth browser
+   consent, refresh and revocation. Confirm automatic pickup on the next prompt.
+   Test one SQLite-backed workspace on Workers and standalone workerd. Check the
+   identity adapters and email delivery on both targets.
+2. **Run the pilot.** Deliver the inbox, live session routing, per-person claims,
+   replies, search, agent customization, dashboard and a client-side batching example.
+   Record where a person still had to carry a message or correct the recipient.
 3. **Prove portability.** Package the self-hosted install, run the same acceptance
    tests and verify restore. Publish setup and operating guidance.
-4. **Add live delivery, then wake.** Test reconnects, session routing, consent, run
-   budgets and loop prevention separately before enabling automatic responders.
+4. **Add opt-in wake.** Test consent, run budgets and loop prevention before
+   allowing a local companion to start a responder.
 
 Before a public release, decide the open-source license, hosted quotas and pricing,
 retention defaults and support policy. Keep model hosting, cross-installation
