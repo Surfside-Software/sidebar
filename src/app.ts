@@ -151,18 +151,27 @@ class Access extends Command.Service<Access>()("sidebar/Access", {
   );
 }
 
+/** Poll only visible tabs. Slow down on idle or failed requests and recover on change. */
 const updates = Subscription.make(
   "workspace",
-  Stream.tick("3 seconds").pipe(
-    Stream.drop(1),
-    Stream.mapEffect(() =>
-      workspace().pipe(
+  Stream.unfold({ previous: "", delay: 3000 }, (state) =>
+    Effect.gen(function* () {
+      yield* Effect.sleep(state.delay);
+
+      while (document.hidden) yield* Effect.sleep(3000);
+
+      const message = yield* workspace().pipe(
         Effect.match({
           onSuccess: (snapshot) => Msg.Refreshed({ snapshot }),
           onFailure: () => Msg.Offline(),
         }),
-      ),
-    ),
+      );
+
+      const previous = JSON.stringify(message);
+      const delay = previous === state.previous ? Math.min(30000, state.delay * 2) : 3000;
+
+      return [message, { previous, delay }] as const;
+    }),
   ),
 );
 
@@ -796,7 +805,7 @@ export const Inbox = Html.component({
       ...$.props,
       saving: false,
       offline: false,
-      view: "Inspector",
+      view: $.props.openFeedback ? "Feedback" : "Inspector",
       filter: "All",
       channel: null,
       replying: false,

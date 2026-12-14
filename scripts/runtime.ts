@@ -26,7 +26,10 @@ export async function startRuntime(settings: Settings) {
       .filter((file) => file.endsWith(".js"))
       .map(
         async (file) =>
-          [file, { type: "esm", contents: await readFile(join(server, file), "utf8") }] as const,
+          [
+            file.replaceAll("\\", "/"),
+            { type: "esm", contents: await readFile(join(server, file), "utf8") },
+          ] as const,
       ),
   );
 

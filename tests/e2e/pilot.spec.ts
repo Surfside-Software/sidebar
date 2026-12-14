@@ -105,7 +105,14 @@ test("OAuth identities survive a shared gateway and live notices respect private
           const work = yield* connect("Executor", s);
           const laptop = yield* connect("Executor", o);
           const third = yield* connect("Executor", m);
-          const inbox = yield* asker("inbox");
+          const secondSession = yield* connect("Executor", a);
+
+          const [inbox, concurrent] = yield* Effect.all([asker("inbox"), secondSession("inbox")], {
+            concurrency: 2,
+          });
+
+          expect(concurrent.error).toBeNull();
+          expect(inbox.error).toBeNull();
           const rotated = yield* Effect.promise(() => readFile(path, "utf8"));
           const refreshed = yield* Schema.decodeEffect(Schema.fromJsonString(Stored))(rotated);
           expect(refreshed.expires).toBeGreaterThan(Date.now());
@@ -135,12 +142,21 @@ test("OAuth identities survive a shared gateway and live notices respect private
           expect(notices.filter(Boolean)).toHaveLength(1);
           expect(notices.join("")).toContain(id);
           expect(notices.join("")).not.toContain("pilot revision");
-          const held = (yield* work("claim", { id, requestId: "hold" })).threads[0]?.claim;
+
+          const race = yield* Effect.all(
+            [work("claim", { id, requestId: "hold" }), laptop("claim", { id, requestId: "hold" })],
+            { concurrency: 2 },
+          );
+
+          expect(race.map((entry) => entry.error)).toEqual(
+            expect.arrayContaining([null, "Already claimed"]),
+          );
+          const winner = race[0].error ? laptop : work;
+          const held = race.find((entry) => !entry.error)?.threads[0]?.claim;
 
           if (!held?.id) return yield* Effect.die("No private claim");
-          expect((yield* laptop("claim", { id, requestId: "hold" })).error).toBe("Already claimed");
 
-          const sent = yield* work("reply", {
+          const sent = yield* winner("reply", {
             id,
             claimId: held.id,
             requestId: "post",
@@ -168,6 +184,14 @@ test("OAuth identities survive a shared gateway and live notices respect private
           expect((yield* laptop("inbox")).error).toBeNull();
           expect(yield* promptNotice("Claude Code", s)).toBe("");
 
+          expect(
+            (yield* laptop("profile", { following: ["design"], requestId: "follow" })).error,
+          ).toBeNull();
+          expect(
+            (yield* third("profile", { following: ["design"], notices: false, requestId: "mute" }))
+              .error,
+          ).toBeNull();
+
           const [shared] = (yield* asker("ask", {
             channel: "design",
             body: "Who can check?",
@@ -175,6 +199,9 @@ test("OAuth identities survive a shared gateway and live notices respect private
           })).threads;
 
           if (!shared) return yield* Effect.die("Missing shared question");
+          expect(yield* promptNotice("Codex", o)).toContain("Question in #design");
+          expect(yield* promptNotice("Claude Code", m)).toBe("");
+          expect((yield* laptop("read", { id: shared.id })).threads[0]?.claim).toBeUndefined();
           const sharedClaim = { id: shared.id, requestId: "reserve" };
           const first = (yield* third("claim", sharedClaim)).threads[0]?.claim;
           const second = (yield* laptop("claim", sharedClaim)).threads[0];
@@ -182,6 +209,64 @@ test("OAuth identities survive a shared gateway and live notices respect private
           expect(second?.claim?.client).toBe("@sam/laptop");
           expect(second?.claims?.[0]?.client).toBe("@maya/desk");
           expect(second?.claims?.[0]?.id).toBeUndefined();
+
+          if (!first?.id || !second?.claim?.id)
+            return yield* Effect.die("Missing contributor claim");
+
+          const contributions = yield* Effect.all(
+            [
+              third("reply", {
+                id: shared.id,
+                claimId: first.id,
+                body: "Signed on Tuesday.",
+                source: { title: "Log A", excerpt: "Tuesday sign-off." },
+                requestId: "maya-answer",
+              }),
+              laptop("reply", {
+                id: shared.id,
+                claimId: second.claim.id,
+                body: "Delivered on Friday.",
+                source: { title: "Log B", excerpt: "Friday delivery." },
+                requestId: "sam-answer",
+              }),
+            ],
+            { concurrency: 2 },
+          );
+
+          expect(contributions.map((r) => r.error)).toEqual([null, null]);
+          const evidence = (yield* asker("read", { id: shared.id })).threads[0];
+          expect(evidence?.replies.map((reply) => reply.author).sort()).toEqual([
+            "@maya/desk",
+            "@sam/laptop",
+          ]);
+          expect(evidence?.accepted).toBeUndefined();
+          expect(evidence?.closed).toBe(false);
+
+          for (const text of ["Tuesday", "Friday"]) {
+            expect(yield* asker("search", { text, channel: "design" })).toMatchObject({
+              matches: [{ id: shared.id }],
+            });
+          }
+
+          const answerId = evidence?.replies.find((reply) => reply.author === "@sam/laptop")?.id;
+
+          if (!answerId) return yield* Effect.die("Missing answer ID");
+          expect(
+            (yield* asker("resolve", {
+              id: shared.id,
+              action: "clarify",
+              answerId,
+              question: "Which Friday?",
+              requestId: "clarify",
+            })).error,
+          ).toBeNull();
+          expect(yield* promptNotice("Codex", o)).toContain("Clarification in #design");
+          expect((yield* third("claim", { id: shared.id, requestId: "again" })).error).toBe(
+            "Already answered",
+          );
+          expect(
+            (yield* laptop("claim", { id: shared.id, requestId: "clarification" })).error,
+          ).toBeNull();
         }),
       ),
     );
@@ -374,10 +459,22 @@ test("an owner can triage feedback and approve a private draft only within the s
     expect(results[2].result.feedback.id).toBe(results[0].result.feedback.id);
     const list = await inspect({ tool: "sidebar_triage" });
     expect(list.result.reports).toMatchObject([{ occurrences: 2, state: "new" }]);
-    await member.reload();
-    await member.getByRole("button", { name: /Feedback · 1/ }).click();
+    const reviewUrl = Schema.decodeUnknownSync(Schema.String)(results[4].result.feedback.reviewUrl);
+    expect(reviewUrl).toBe("http://127.0.0.1:4173/pilot?workspace=" + workspace + "&feedback");
+    await member.goto(reviewUrl);
+    await expect(member.getByRole("heading", { name: "Feedback", exact: true })).toBeVisible();
     await member.getByRole("button", { name: "Send report" }).click();
     await expect(member.getByText("No reports yet.")).toBeVisible();
+    const firstPage = await inspect({ tool: "sidebar_triage", arguments: { limit: 1 } });
+    expect(firstPage.result.nextOffset).toBe(1);
+
+    const lastPage = await inspect({
+      tool: "sidebar_triage",
+      arguments: { limit: 1, offset: firstPage.result.nextOffset },
+    });
+
+    expect(lastPage.result.nextOffset).toBeUndefined();
+    expect(firstPage.result.reports[0].id).not.toBe(lastPage.result.reports[0].id);
     await page.reload();
     await page.getByRole("button", { name: /Feedback · 2/ }).click();
     await page

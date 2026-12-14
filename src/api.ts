@@ -66,9 +66,11 @@ export const workspace = (access?: typeof InspectorAction.Type) =>
       path,
     ).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Snapshot))),
-      Effect.map((snapshot) =>
-        Schema.is(Id)(thread) ? { ...snapshot, selectedId: thread } : snapshot,
-      ),
+      Effect.map((snapshot) => {
+        if (params.has("feedback")) return { ...snapshot, openFeedback: true };
+
+        return Schema.is(Id)(thread) ? { ...snapshot, selectedId: thread } : snapshot;
+      }),
     );
   });
 

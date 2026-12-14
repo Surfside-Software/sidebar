@@ -58,6 +58,10 @@ test("the staging Worker uses the simulated email binding only for members and a
     const code = (await readFile(join(outbox, letter), "utf8")).match(/\bis (\d{6})\b/)?.[1];
 
     if (!code) throw new Error("No staged sign-in code");
+    const resume = await local.dispatchFetch(origin + "/connect?code");
+    const form = await resume.text();
+    expect(form).toContain('type="email"');
+    expect(form).toContain('name="otp"');
     const signed = await connect(owner, code);
     expect(signed.status).toBe(303);
 

@@ -539,16 +539,32 @@ export class Workspace extends DurableObject {
       if (op.userRequested && this.queue.pending(reporter).length >= 10)
         return denied("Workspace limit reached", 429);
 
-      return respond({
-        ...result([]),
-        feedback: this.queue.submit(reporter, op, !!op.userRequested, now),
-      });
+      const report = this.queue.submit(reporter, op, !!op.userRequested, now);
+
+      if (report.status === "sent") return respond({ ...result([]), feedback: report });
+
+      const reviewUrl = context
+        ? context.origin + "/pilot?workspace=" + workspace + "&feedback"
+        : "/?feedback";
+
+      return respond({ ...result([]), feedback: { ...report, reviewUrl } });
     }
 
     if (Operation.guards.Triage(op)) {
       if (op.change && !this.queue.change(op.change)) return denied("Report changed");
 
-      return respond({ ...result([]), reports: this.queue.list() });
+      const offset = op.offset ?? 0;
+      const limit = op.limit ?? 20;
+      const reports = this.queue.list(offset, limit + 1);
+
+      if (reports.length > limit)
+        return respond({
+          ...result([]),
+          reports: reports.slice(0, limit),
+          nextOffset: offset + limit,
+        });
+
+      return respond({ ...result([]), reports });
     }
 
     if (Operation.guards.Profile(op)) {

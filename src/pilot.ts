@@ -73,7 +73,9 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
           origin +
           " is " +
           code +
-          ". It expires in five minutes. If you did not request it, ignore this email.",
+          ". It expires in five minutes. Enter it in the sign-in tab you opened. If you closed that tab, enter your email and code at " +
+          origin +
+          "/connect?code\n\nIf you did not request a code, ignore this email.",
       },
       code,
     ),
@@ -194,7 +196,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     return bad();
 
   if (pathname === "/connect") {
-    if (!post) return login(local);
+    if (!post) return searchParams.has("code") && !oauth ? codePage(local, "") : login(local);
     const form = await request.formData();
     const email = emailInput(form.get("email"));
 
@@ -275,7 +277,8 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
   if (pathname === "/pilot")
     return redirect(
-      inspector(space, target, memberships.length > 1),
+      inspector(space, target, memberships.length > 1) +
+        (searchParams.has("feedback") ? "&feedback" : ""),
       hint ? "sidebar_return=; Max-Age=0; Path=/pilot; HttpOnly; SameSite=Lax" : null,
     );
 

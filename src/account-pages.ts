@@ -42,11 +42,17 @@ export const login = (local: boolean, error = "") =>
   );
 
 export function codePage(local: boolean, email: string, error = "") {
+  const recipient = email
+    ? `<p>Enter the six-digit code for <strong>${escape(email)}</strong>. It expires in five minutes.</p>
+<input type="hidden" name="email" value="${escape(email)}">`
+    : `<p>Use the address that received this code. It expires in five minutes.</p>
+<label>Email<input type="email" name="email" autocomplete="email" required></label>`;
+
   return page(
     local ? "Check your local mailbox" : "Check your email",
-    `<p>Enter the six-digit code for <strong>${escape(email)}</strong>. It expires in five minutes.</p>
-<input type="hidden" name="email" value="${escape(email)}">
-<label>One-time code<input name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required autofocus></label><button>Sign in</button>`,
+    `${recipient}
+<label>One-time code<input name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required ${email ? "autofocus" : ""}></label><button>Sign in</button>
+${email ? "" : '<p><a href="/connect">Get a fresh code</a></p>'}`,
     error,
   );
 }

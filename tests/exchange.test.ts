@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { AgentError, Operation } from "../src/agents.ts";
-import { currentThread, exchange, noticeFor } from "../src/exchange.ts";
+import {
+  currentThread,
+  exchange,
+  noticeFor,
+  forAgent,
+  publicThread,
+  reviewDraft,
+} from "../src/exchange.ts";
 import type { Thread } from "../src/inbox.ts";
 
 const thread: Thread = {
@@ -126,5 +133,50 @@ describe("delivery after a failed model startup", () => {
         read,
       )?.notice.kind,
     ).toBe("Answer");
+  });
+});
+
+describe("review consent", () => {
+  const proposed: Thread = {
+    ...thread,
+    question: { ...thread.question, author: "@avery/desk" },
+    claim: {
+      client: "@sam/desk",
+      id: "claim",
+      expires: 4000,
+      reviewing: true,
+      draft: {
+        id: "draft",
+        author: "@sam/desk",
+        body: "Evidence.",
+        time: 2,
+        source: { title: "Private proposal", excerpt: "Test only." },
+      },
+    },
+  };
+
+  const approve = { id: thread.id, decision: "approve" as const, draftId: "draft" };
+
+  it("only publishes that exact proposal with approval from its author before expiry", () => {
+    expect(reviewDraft("@avery", proposed, approve, 3)).toBeInstanceOf(AgentError);
+    expect(reviewDraft("@sam", proposed, { ...approve, draftId: "prior" }, 3)).toBeInstanceOf(
+      AgentError,
+    );
+    expect(reviewDraft("@sam", proposed, approve, 4000)).toBeInstanceOf(AgentError);
+    expect(reviewDraft("@sam", proposed, approve, 3)).toMatchObject({
+      replies: [{ id: "draft", author: "@sam/desk", approvedBy: "@sam", time: 3 }],
+    });
+    expect(reviewDraft("@sam", proposed, { ...approve, decision: "discard" }, 3)).toMatchObject({
+      replies: [],
+    });
+  });
+
+  it("redacts draft content and claim handles in other people's views", () => {
+    const shared = publicThread(forAgent(proposed, "@maya/desk", 3), "@maya/desk");
+    expect(shared.claims).toEqual([{ client: "@sam/desk", expires: 4000, reviewing: true }]);
+    expect(shared.claim).toBeUndefined();
+    expect(publicThread(proposed, "@sam").claim?.draft).toEqual(proposed.claim?.draft);
+    expect(publicThread(proposed, "@sam").claim?.id).toBeUndefined();
+    expect(forAgent(proposed, "@sam/laptop", 4000).claim).toBeUndefined();
   });
 });

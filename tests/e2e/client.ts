@@ -21,10 +21,7 @@ export const connect = Effect.fnUntraced(function* (name: string, profile?: stri
   const client = Context.get(yield* Layer.build(layer), McpClient.McpClient);
   const tools = yield* client.listTools();
 
-  return Effect.fnUntraced(function* (
-    action: string,
-    args: Record<string, string | { title: string; excerpt: string }> = {},
-  ) {
+  return Effect.fnUntraced(function* (action: string, args: Record<string, Schema.Json> = {}) {
     const tool = tools.find((item) => item.name === "sidebar_" + action);
 
     if (!tool) return yield* Effect.die("Tool missing from discovery");

@@ -57,9 +57,13 @@ export class FeedbackQueue {
     )`);
   }
 
-  list() {
+  list(offset = 0, limit = 100) {
     return this.sql
-      .exec("SELECT * FROM feedback ORDER BY state='resolved', last DESC LIMIT 100")
+      .exec(
+        "SELECT * FROM feedback ORDER BY state='resolved', last DESC, id LIMIT ? OFFSET ?",
+        limit,
+        offset,
+      )
       .toArray()
       .map((row) => decodeReport(row));
   }

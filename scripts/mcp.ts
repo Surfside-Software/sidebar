@@ -43,6 +43,8 @@ const registrations = McpServer.toolSource({
       const definition = definitions.find(({ tool }) => tool.name === name);
 
       if (!definition) return yield* new Cause.NoSuchElementError();
+
+      if (args && "_tag" in args) return failure(new AgentError({ message: "Invalid request" }));
       const operation = decode({ ...args, _tag: definition.tag });
 
       if (Option.isNone(operation)) return failure(new AgentError({ message: "Invalid request" }));

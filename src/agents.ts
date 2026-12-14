@@ -71,6 +71,8 @@ export const parameters = {
     userRequested: Schema.optionalKey(Schema.Boolean),
   }),
   Triage: Schema.Struct({
+    limit: filters.limit,
+    offset: filters.offset,
     change: Schema.optionalKey(Schema.Struct({ ...write, ...Triage.fields })),
   }),
   Discover: Schema.Struct({}),
@@ -171,6 +173,7 @@ export const Snapshot = Schema.Struct({
   reports: Schema.optionalKey(Schema.Array(Report)),
   pendingFeedback: Schema.optionalKey(Schema.Array(Pending)),
   selectedId: Schema.optionalKey(Id),
+  openFeedback: Schema.optionalKey(Schema.Boolean),
   threads: Schema.Array(Thread),
   connections: Schema.Array(Connection),
 });
@@ -198,7 +201,11 @@ export const AgentResult = Schema.Struct({
   matches: Schema.optionalKey(Schema.Array(Match)),
   nextOffset: Schema.optionalKey(Schema.Int),
   feedback: Schema.optionalKey(
-    Schema.Struct({ id: Id, status: Schema.Literals(["sent", "pending"]) }),
+    Schema.Struct({
+      id: Id,
+      status: Schema.Literals(["sent", "pending"]),
+      reviewUrl: Schema.optionalKey(Schema.String),
+    }),
   ),
   reports: Schema.optionalKey(Schema.Array(Report)),
 });

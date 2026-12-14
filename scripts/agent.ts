@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { portable, profileFile } from "./grant.ts";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -45,12 +45,29 @@ function executable(host: "codex" | "claude") {
   return { command: host, prefix: [] };
 }
 
-if (host === "connect") {
-  const paired = spawnSync(process.execPath, [script("pair"), ...process.argv.slice(3)], {
-    stdio: "inherit",
-  });
+/** An interrupted pairing must not leave the loopback listener behind. */
+function run(command: string, args: string[]) {
+  const child = spawn(command, args, { stdio: "inherit" });
+  const interrupt = () => child.kill("SIGINT");
+  const terminate = () => child.kill("SIGTERM");
+  process.once("SIGINT", interrupt);
+  process.once("SIGTERM", terminate);
 
-  process.exitCode = paired.status ?? 1;
+  return new Promise<number>((done) => {
+    child.once("error", () => {
+      console.error("Could not start the selected client.");
+      done(1);
+    });
+    child.once("close", (code) => {
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", terminate);
+      done(code ?? 1);
+    });
+  });
+}
+
+if (host === "connect") {
+  process.exitCode = await run(process.execPath, [script("pair"), ...process.argv.slice(3)]);
 } else if (host !== "codex" && host !== "claude") {
   console.log(
     "node sidebar.mjs connect NAME [--origin https://host]\nnode sidebar.mjs codex|claude --pilot NAME [--no-notices] [client options]",
@@ -72,9 +89,9 @@ if (host === "connect") {
   }
 
   if (pilot && !existsSync(profileFile(name))) {
-    const pairing = spawnSync(process.execPath, [script("pair"), name], { stdio: "inherit" });
+    const status = await run(process.execPath, [script("pair"), name]);
 
-    if (pairing.status !== 0) process.exit(1);
+    if (status !== 0) process.exit(status);
   }
 
   const forwarded = process.argv.slice(pilot ? 5 : 3);
@@ -118,16 +135,5 @@ if (host === "connect") {
 
   const { command: binary, prefix } = executable(host);
 
-  const child = spawn(binary, [...prefix, ...settings, ...forwarded], {
-    stdio: "inherit",
-  });
-
-  child.on("error", () => {
-    console.error("Could not start the selected agent client.");
-    process.exitCode = 1;
-  });
-
-  child.on("exit", (code) => {
-    process.exitCode = code ?? 1;
-  });
+  process.exitCode = await run(binary, [...prefix, ...settings, ...forwarded]);
 }
