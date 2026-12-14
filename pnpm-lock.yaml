@@ -212,6 +212,9 @@ importers:
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      miniflare:
+        specifier: 5.20261208.1
+        version: 5.20261208.1(@types/node@26.6.12)
     devDependencies:
       '@alchemy.run/cloudflare':
         specifier: 2.0.0-beta.88
@@ -249,9 +252,6 @@ importers:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
-      miniflare:
-        specifier: 5.20261208.1
-        version: 5.20261208.1(@types/node@26.6.12)
       typescript:
         specifier: npm:@typescript/typescript6@6.0.2
         version: '@typescript/typescript6@6.0.2'
