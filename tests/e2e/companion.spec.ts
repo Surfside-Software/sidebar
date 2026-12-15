@@ -124,7 +124,7 @@ test("compiled companion needs two consents, recovers offline events once and dr
       JSON.stringify({ body: "False", citations: [{ source: 1, excerpt: "Invented" }] }),
     );
     await owner.call("ask", { ...ask, requestId: "bad" });
-    expect(await host.once()).toMatchObject({ reason: "Host cannot enforce policy", drafts: 0 });
+    expect(await host.once()).toMatchObject({ reason: "No verifiable answer", drafts: 0 });
     expect(local.calls()).toBe(3);
     await writeFile(host.source, "Changed");
     await owner.call("ask", { ...ask, requestId: "source" });

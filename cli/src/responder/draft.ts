@@ -37,6 +37,7 @@ export function researchPrompt(question: string, documents: readonly SourceText[
       question,
       evidence: documents.map(({ title, content }, i) => ({ source: i + 1, title, content })),
     }),
+    'Provide the answer and citations. Every answer must include an exact quote copied from evidence. Return both fields as JSON. Example shape: {"body":"answer","citations":[{"source":1,"excerpt":"quote"}]}',
   ].join("\n");
 }
 
@@ -61,6 +62,6 @@ export function privateDraft(value: string, documents: readonly SourceText[]) {
 
     return { body, source, additionalSources };
   } catch {
-    throw refused();
+    throw new Stopped({ reason: "No verifiable answer" });
   }
 }
