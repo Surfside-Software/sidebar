@@ -70,6 +70,11 @@ try {
     );
 
     assert.equal(pkg.name, name);
+    assert.equal(pkg.license, "MIT");
+    assert.deepEqual(pkg.repository, {
+      type: "git",
+      url: "git+https://github.com/Surfside-Software/sidebar.git",
+    });
     const packed = await run("npm", ["pack", root, "--ignore-scripts", "--silent"], options);
     const tarball = "/" + name + "/-/" + basename(name) + "-" + version + ".tgz";
     const bytes = await readFile(join(directory, packed.stdout.trim()));
@@ -112,6 +117,22 @@ try {
   }
 
   await run("npm", ["install", "--ignore-scripts", packageName + "@" + version], options);
+
+  for (const name of [packageName, native]) {
+    assert.equal(
+      await readFile(join(directory, "node_modules", name, "LICENSE"), "utf8"),
+      await readFile("LICENSE", "utf8"),
+    );
+  }
+
+  const notices = await readFile(
+    join(directory, "node_modules", native, "THIRD-PARTY-NOTICES.txt"),
+    "utf8",
+  );
+
+  assert.match(notices, /JavaScriptCore/);
+  assert.match(notices, /LICENSE-FFMPEG/);
+  assert.ok(!notices.includes(process.cwd()));
   const bin = join(directory, "node_modules", native, "sidebar");
   await chmod(bin, 0o700);
   await writeFile(bin, "#!/bin/sh\nexit 0\n");

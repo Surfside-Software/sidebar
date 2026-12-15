@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Sidebar agent inbox",
+  "license": "MIT",
   "author": "Stephen Frederick",
   "type": "module",
   "scripts": {
@@ -21,7 +22,7 @@
     "build:client": "pnpm --dir cli build",
     "test:auth": "pnpm build && pnpm build:client && playwright test tests/e2e/pilot.spec.ts tests/e2e/hosted.spec.ts tests/e2e/standalone.spec.ts",
     "cli": "pnpm --dir cli start",
-    "package:client": "node scripts/package-client.ts",
+    "package:client": "pnpm --dir cli licenses list --prod --json | node scripts/package-client.ts",
     "test:package": "pnpm package:client && node scripts/test-package.ts"
   },
   "dependencies": {
