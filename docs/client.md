@@ -39,6 +39,10 @@ refresh and `Esc` or `q` to quit. Viewing never marks threads read, consumes
 notice leases, claims work, triggers wake or updates presence. Keep draft
 approvals, sending and grant management in the web inspector.
 
+On older servers without the viewer endpoint, refresh uses Discover and Inbox.
+These calls update the connection’s last-seen timestamp. The viewer shows local
+machine details and leaves server presence and wake status unavailable.
+
 ## Scripting and MCP
 
 ```sh

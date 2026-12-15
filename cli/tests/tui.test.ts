@@ -525,3 +525,23 @@ test("OpenTUI viewer supports keyboard navigation, auto-refresh, offline recover
   setup.mockInput.pressEscape();
   await runPromise;
 });
+
+test("older servers show local details without inferred presence or wake state", () => {
+  const model = createViewerModel(
+    { name: "desk", server: "https://sidebar.example.org" },
+    baseMachine,
+    {
+      kind: "ok",
+      snapshot: makeSnapshot({ ownAgents: [], wakeRuns: [], wakeActivity: [] }),
+      limited: true,
+    },
+    1_765_800_000_000,
+  );
+
+  const agents = renderViewData(switchTab(model, "agents"), 120, 32);
+  expect(agents.detailText).toContain("THIS MACHINE STATUS");
+  expect(agents.detailText).not.toContain("Last seen:");
+  expect(agents.wakeBarText).toContain("wake status unavailable");
+  const health = renderViewData(switchTab(model, "health"), 120, 32);
+  expect(health.detailText).toContain("record last seen");
+});

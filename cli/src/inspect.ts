@@ -4,7 +4,7 @@ import { bearer } from "../../scripts/grant.ts";
 import { Operation } from "../../src/agents.ts";
 import { person } from "../../src/exchange.ts";
 import { Address, Person } from "../../src/inbox.ts";
-import { DirectoryAgentView, OwnAgentView, ViewerSnapshot } from "../../src/view.ts";
+import { DirectoryAgentView, ViewerSnapshot } from "../../src/view.ts";
 import { request } from "./client.ts";
 import { unavailable } from "./failure.ts";
 import { detect, hooks } from "./harness.ts";
@@ -174,18 +174,6 @@ const fallbackViewerFetch = (profile: Selection) =>
       );
     }
 
-    const ownAgents: OwnAgentView[] = [
-      OwnAgentView.make({
-        client,
-        enabled: true,
-        lastSeen: Date.now(),
-        live: false,
-        notices: info.preferences?.notices ?? false,
-        following: info.preferences?.following ?? [],
-        capabilities: info.preferences?.capabilities ?? "",
-      }),
-    ];
-
     const snapshot = ViewerSnapshot.make({
       serverTime: Date.now(),
       workspace,
@@ -195,7 +183,7 @@ const fallbackViewerFetch = (profile: Selection) =>
       people: info.people ?? [owner],
       threads: inbox.threads,
       unread: unread.threads.map((thread) => thread.id),
-      ownAgents,
+      ownAgents: [],
       directory,
       wakeRuns: [],
       wakeActivity: [],

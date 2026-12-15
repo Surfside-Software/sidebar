@@ -356,6 +356,11 @@ export function agentItems(model: ViewerModel): ReadonlyArray<AgentListItem> {
   const items: AgentListItem[] = [];
   const ownSet = new Set<string>();
 
+  if (model.limitedServer) {
+    items.push({ kind: "local_only" });
+    ownSet.add(model.snapshot.client);
+  }
+
   const sortedOwn = [...model.snapshot.ownAgents].sort((a, b) => {
     if (a.client === model.snapshot?.client) return -1;
 
@@ -1028,6 +1033,9 @@ export function renderViewData(
         String(Math.round(model.nextRefreshMs / 1000)) +
         "s.",
     );
+  } else if (model.limitedServer) {
+    wakeBarTone = "warn";
+    wakeBarText = "Older server · Presence and wake status unavailable";
   } else if (currentWake) {
     const code = currentWake.fingerprint.slice(0, 12);
     const stateLabel = model.machine.localWake.paused ? "paused locally" : currentWake.state;
@@ -1349,7 +1357,9 @@ export function renderViewData(
         ...formatMachineSection(model.machine),
         "",
         "READ-ONLY GUARANTEES",
-        "Viewing does not mark threads read, consume notice leases, claim work, trigger wake or update presence.",
+        model.limitedServer
+          ? "Older servers record last seen on refresh. Viewing does not mark threads read or claim work."
+          : "Viewing does not mark threads read, consume notice leases, claim work, trigger wake or update presence.",
         "Approve drafts, manage grants and review wake proposals in the web inspector.",
       ];
     } else if (current?.kind === "wake_policy") {
