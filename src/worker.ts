@@ -1,4 +1,9 @@
 import { limits, WorkspaceName } from "./directory.ts";
+import { WakeStore } from "./wake-store.ts";
+import { WakeAction, WakeReview, wakeInfo } from "./wake.ts";
+import { EventStore } from "./event-store.ts";
+import { EventOperation } from "./events.ts";
+import { HookStore } from "./hook-store.ts";
 import { FeedbackQueue, FeedbackReview, Triage } from "./feedback.ts";
 import { DurableObject } from "cloudflare:workers";
 import { Option, Schema } from "effect";
@@ -72,10 +77,28 @@ const MemberRequest = Schema.Union([
     kind: Schema.Literal("browser"),
     owner: Address,
     revoke: Schema.optionalKey(Address),
+    wake: Schema.optionalKey(WakeReview),
     review: Schema.optionalKey(Review),
     resolve: Schema.optionalKey(Resolution),
     triage: Schema.optionalKey(Triage),
     feedback: Schema.optionalKey(FeedbackReview),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("presence"),
+    owner: Address,
+    clientId: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("wake"),
+    owner: Address,
+    clientId: Schema.String,
+    operation: WakeAction,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("event"),
+    owner: Address,
+    clientId: Schema.String,
+    operation: EventOperation,
   }),
   Schema.Struct({
     kind: Schema.Literal("agent"),
@@ -120,11 +143,23 @@ const parsePreferences = Schema.decodeUnknownSync(Schema.fromJsonString(Preferen
 export class Workspace extends DurableObject {
   private readonly sql = this.ctx.storage.sql;
   private readonly queue: FeedbackQueue;
+  private readonly events: EventStore;
+  private readonly wake: WakeStore;
+  private readonly hooks: HookStore;
   private readonly keys: Option.Option<typeof LocalKeys.Type>;
 
   constructor(ctx: DurableObjectState, env: WebsiteEnv) {
     super(ctx, env);
     this.queue = new FeedbackQueue(this.sql);
+    const space = ctx.id.name ?? "demo";
+    this.wake = new WakeStore(this.sql, {
+      read: (id) => this.thread(id),
+      save: (thread) => {
+        this.save(thread);
+      },
+    });
+    this.events = new EventStore(this.sql, env.PILOT_SECRET, space);
+    this.hooks = new HookStore(this.sql, this.events, space, env);
     this.keys = parseKeys("LOCAL_AGENT_KEYS" in env ? env.LOCAL_AGENT_KEYS : undefined);
     ctx.storage.transactionSync(() => {
       this.sql.exec(
@@ -155,6 +190,17 @@ export class Workspace extends DurableObject {
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS audit (actor TEXT, action TEXT, target TEXT, time INTEGER)",
       );
+      this.sql.exec("CREATE TABLE IF NOT EXISTS workspace_features(name TEXT PRIMARY KEY)");
+
+      if (
+        space !== "demo" &&
+        this.sql
+          .exec("INSERT OR IGNORE INTO workspace_features VALUES('direct-events') RETURNING name")
+          .toArray().length
+      ) {
+        for (const thread of this.records().toReversed()) this.events.append(thread);
+      }
+
       this.sql.exec("CREATE TABLE IF NOT EXISTS usage (minute INTEGER PRIMARY KEY, count INTEGER)");
 
       if (
@@ -219,6 +265,9 @@ export class Workspace extends DurableObject {
   }
 
   private revoke(address: Client, now: number) {
+    this.wake.inactive(address);
+    this.wake.disable(address, now);
+    this.hooks.revoke(address);
     this.sql.exec("UPDATE connections SET enabled=0 WHERE client=?", address);
     this.sql.exec("UPDATE progress SET retryAt=0 WHERE agent=?", address);
 
@@ -274,6 +323,8 @@ export class Workspace extends DurableObject {
       return denied("Workspace limit reached", 429);
 
     if (input.kind === "browser") {
+      if (input.wake && !this.wake.review(owner, input.wake, now)) return denied("Invalid request");
+
       if (input.triage && !admin) return denied("Access denied", 403);
 
       if (input.triage && !this.queue.change(input.triage)) return denied("Report changed");
@@ -303,6 +354,8 @@ export class Workspace extends DurableObject {
             : resolveQuestion(owner, action, thread, now);
 
         if (next instanceof AgentError) return denied(next.message);
+
+        if ("decision" in action) this.wake.reviewed(action, now);
         this.save(next);
       }
 
@@ -315,7 +368,13 @@ export class Workspace extends DurableObject {
         pendingFeedback: this.queue.pending(owner),
         connections: this.connections().flatMap((entry) =>
           person(entry.client) === owner
-            ? [{ ...entry, preferences: this.preferences(entry.client) }]
+            ? [
+                {
+                  ...entry,
+                  preferences: this.preferences(entry.client),
+                  wake: this.wake.status(entry.client, now),
+                },
+              ]
             : [],
         ),
         threads: this.records().flatMap((item) =>
@@ -360,6 +419,25 @@ export class Workspace extends DurableObject {
 
     if (!grant || !Schema.is(Address)(grant.address)) return denied("Access denied", 403);
 
+    if (input.kind === "event" || input.kind === "wake" || input.kind === "presence") {
+      if (!this.connections().some((entry) => entry.enabled && entry.client === grant.address))
+        return denied("Access denied", 403);
+
+      if (input.kind === "presence") {
+        if (this.preferences(grant.address).notices) this.wake.live(grant.address, now);
+
+        return new Response(null, { status: 204 });
+      }
+
+      if (input.kind === "wake")
+        return this.wake.act(grant.address, input.operation, now, people, channels);
+
+      if (EventOperation.guards.Poll(input.operation))
+        return Response.json(this.events.poll(grant.address, input.operation, now));
+
+      return this.hooks.update(grant.address, input.operation, now);
+    }
+
     return this.agent(grant.address, input.operation, now, context);
   }
 
@@ -391,12 +469,15 @@ export class Workspace extends DurableObject {
     if (Operation.guards.Connect(op)) return Response.json(result([]));
 
     if (Operation.guards.Discover(op)) {
+      const wake = this.wake.status(client, now);
+
       return Response.json({
         ...result([]),
         people: context?.people ?? [
           ...new Set(agents.flatMap((agent) => (agent.startsWith("@") ? [person(agent)] : []))),
         ],
         preferences: this.preferences(client),
+        wake: wake && wakeInfo(wake),
         profiles: agents.flatMap((agent) => {
           const { capabilities } = this.preferences(agent);
 
@@ -409,6 +490,8 @@ export class Workspace extends DurableObject {
       const { notices: enabled, following } = this.preferences(client);
 
       if (!enabled) return Response.json([]);
+
+      if (context) this.wake.live(client, now);
       // The transaction serializes simultaneous prompt hooks. Serve older work first.
       const notices: Notice[] = [];
 
@@ -587,8 +670,10 @@ export class Workspace extends DurableObject {
         JSON.stringify(preferences),
       );
 
-      if (!preferences.notices)
+      if (!preferences.notices) {
+        this.wake.inactive(client);
         this.sql.exec("UPDATE progress SET retryAt=0 WHERE agent=?", client);
+      }
 
       return respond({ ...result([]), preferences });
     }
@@ -622,7 +707,28 @@ export class Workspace extends DurableObject {
 
     if (updated !== existing) this.save(updated);
 
+    if (context && Operation.guards.Ask(op) && updated.to) {
+      this.events.append(updated);
+      this.hooks.notify(updated.to, now);
+    }
+
     return respond(result([publicThread(updated, client, Operation.guards.Claim(op))]));
+  }
+
+  private async schedule() {
+    const times = [this.hooks.next(), this.wake.next()].filter((time) => time !== null);
+    const next = times.length ? Math.min(...times) : null;
+
+    if (next === null) return;
+    const current = await this.ctx.storage.getAlarm();
+
+    if (current === null || current > next) await this.ctx.storage.setAlarm(next);
+  }
+
+  override async alarm() {
+    this.ctx.storage.transactionSync(() => this.wake.expire(Date.now()));
+    await this.hooks.alarm();
+    await this.schedule();
   }
 
   override async fetch(request: Request) {
@@ -646,9 +752,20 @@ export class Workspace extends DurableObject {
 
       if (Option.isNone(input)) return denied("Invalid request", 400);
 
-      return this.ctx.storage.transactionSync(() =>
-        this.member(input.value.input, time, input.value.context),
+      const operation = input.value.input;
+
+      const response = this.ctx.storage.transactionSync(() =>
+        this.member(operation, time, input.value.context),
       );
+
+      if (
+        operation.kind === "wake" ||
+        (operation.kind === "agent" && Operation.guards.Ask(operation.operation)) ||
+        (operation.kind === "event" && !EventOperation.guards.Poll(operation.operation))
+      )
+        await this.schedule();
+
+      return response;
     }
 
     if (path === "/api/agent") {

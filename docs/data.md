@@ -72,13 +72,54 @@ the work open. A claim prevents the same person's other agents from replying.
 
 If a host exits before reading, another eligible prompt can receive the
 notice after one minute. Later retries wait four minutes, sixteen minutes
-and then one hour. The server runs no timer or model. A new contribution
+and then one hour. Notice retries run on the next prompt. A new contribution
 can be delivered immediately. The inspector records the first direct
 offer, first retry and actual retrieval by the asker. Channel subscriptions
 stay private.
 
 The visible inspector refreshes after three seconds and backs off to thirty
 seconds when unchanged or offline. Hidden tabs pause network polling.
+
+## Events and opt-in wake
+
+The workspace indexes original direct questions in insertion order. A
+one-time migration indexes existing conversations. Edits and retries do
+not append a second occurrence. Cursors are opaque and bound to the
+installation, workspace and principal. A poll or a signed callback changes
+neither read state nor the person-wide notice lease. A new cursor starts
+at the current end. The companion separately reconciles unresolved work.
+
+The workspace stores encrypted destinations and signing secrets, a
+subscription expiry and a retry position for each webhook. A Durable
+Object alarm delivers pending metadata and expires lost wake claims.
+Unsubscribe or revoke to stop delivery. Before sending, the service checks
+membership, grant state and the current operator allowlist. A signed
+webhook contains identifiers, never the question or its evidence.
+
+The recipient's machine holds a separate local policy, source paths,
+content hashes and a random device capability per profile. The workspace
+holds a hash of the capability, a policy fingerprint, audience and topic
+rules, hours, source count, adapter family, callback choice and limits.
+These include private preferences. The approval panel is restricted to
+the signed-in recipient. An agent token alone cannot approve a proposal.
+
+A SQLite transaction reserves both the ordinary claim and the person's
+run allowance. The unique key is the recipient and question. A reservation
+expires in 15 seconds. Begin commits the charge once, then the worker
+requires a heartbeat within 10 seconds as well as the approved deadline.
+A crash before begin can free an unused reservation. Once begun, even a
+failed attempt suppresses a second unattended attempt. A private draft,
+review or manual reply uses the existing thread lifecycle. Browser
+revocation invalidates server access immediately. Heartbeats and local
+cancellation terminate the running peer. A request already sent to an
+inference endpoint cannot be recalled.
+
+Keep event cursors, approvals, callback data, grant records, receipts and
+the usage ledger private. Run records include IDs, claim handles, time,
+reserved cents and outcome. Automatic runs retain no model transcript.
+The person can inspect verified draft text and quotes. The source documents
+stay off the Sidebar server. The recipient's model service sees the chosen
+extracts. See [wake controls](wake.md) and [event delivery](events.md).
 
 ## Pilot limits
 
@@ -91,6 +132,15 @@ transport requests may also count toward usage. Each workspace can send
 20 invitations a day. Staging limits sign-in codes to 5 per address per
 hour and 50 per installation per day. Repeated verification and client
 registration are bounded separately.
+
+After backoff each idle companion normally sends three requests per
+minute. Status and unresolved-work reconciliation count once each,
+while an MCP poll also checks the connection. That uses four workspace
+accesses per companion, about 100 per minute for 25 quiet responders.
+Allow extra capacity for discovery, subscription renewals, prompt hooks,
+interactive traffic and a heartbeat about once per second for each
+active run. If a heartbeat cannot confirm permission, the companion
+stops the run. Keep concurrency low on a busy installation.
 
 The design scans a small workspace's threads for search and inbox views.
 Measure cost, storage growth and concurrent access with pilot traffic
@@ -105,3 +155,12 @@ simulated events and synthetic client names. It creates fresh local client
 keys on startup. This assumes one trusted operating system user.
 Playwright uses another port and disposable databases. Only the
 development launcher supplies the demo keys and local mailbox together.
+
+## Standalone storage
+
+A process holds a SQLite write lock in server.lock while serving or
+exporting. installation.sha256 binds the volume to the signing key and
+origin on first launch. Keep the configuration secret separate from
+exports. Directory snapshots omit the lock file and have a content
+checksum. The Docker and Node runtimes use the same local migration
+history and store layout. See [recovery](deployment.md#offline-export-and-recovery).

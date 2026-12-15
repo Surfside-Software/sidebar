@@ -21,6 +21,9 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
       - uses: pnpm/action-setup@v6
       - run: pnpm install --frozen-lockfile
       - run: pnpm effect:setup

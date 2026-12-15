@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "target": "ES2025",
+    "lib": ["ES2025"],
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "types": ["bun", "@cloudflare/workers-types"],
+    "skipLibCheck": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnostics": true,
+        "refactors": true,
+        "allowedUnstableApis": ["effect/cli", "effect/ai", "effect/Stdio", "@effect/platform-bun"]
+      }
+    ]
+  },
+  "include": ["src", "runner", "tests", "scripts", "*.ts", "tools/lint.ts"],
+  "exclude": ["repos", "tools/oxlint", "node_modules", "dist"]
+}

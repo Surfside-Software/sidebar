@@ -311,6 +311,7 @@ export function exchange(
   existing: Thread | undefined,
   time: number,
   id: string,
+  claimSeconds = 300,
 ): Thread | AgentError {
   if ("additionalSources" in operation && operation.additionalSources?.length && !operation.source)
     return rejected("Invalid request");
@@ -410,7 +411,7 @@ export function exchange(
       )
     )
       return rejected("Already answered");
-    const expires = time + 5 * 60_000;
+    const expires = time + claimSeconds * 1000;
 
     return append(
       { ...thread, claim: { client, id, expires } },

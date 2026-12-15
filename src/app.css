@@ -523,6 +523,20 @@ footer {
   grid-template-columns: 1fr 1.2fr 1.2fr 1fr auto;
   font-size: 13px;
 }
+.responder {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.responder p {
+  margin: 4px 0;
+}
+.responder > div {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
 .connection span {
   display: block;
   color: var(--muted);

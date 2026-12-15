@@ -1,3 +1,4 @@
+import metadata from "../package.json" with { type: "json" };
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Effect, Option, Redacted, Schema } from "effect";
@@ -7,10 +8,10 @@ import { bearer } from "./grant.ts";
 const unavailable = () => new AgentError({ message: "Local workspace unavailable" });
 
 /** The live adapter and prompt hook use one approved identity, regardless of the hosting CLI. */
-export const remote = (profile: string | undefined, operation: Operation) =>
+export const remote = (file: string, operation: Operation) =>
   Effect.tryPromise({
     try: async (signal) => {
-      const { key, base } = await bearer(profile, signal);
+      const { key, base } = await bearer(file, signal);
       const headers = { Authorization: "Bearer " + Redacted.value(key) };
 
       if (Operation.guards.Notices(operation)) {
@@ -26,7 +27,7 @@ export const remote = (profile: string | undefined, operation: Operation) =>
         return response.text();
       }
 
-      const client = new Client({ name: "sidebar-live", version: "0.1.0" });
+      const client = new Client({ name: "sidebar-live", version: metadata.version });
 
       const transport = new StreamableHTTPClientTransport(new URL(base + "/mcp"), {
         requestInit: { headers, redirect: "error" },

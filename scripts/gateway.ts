@@ -8,6 +8,8 @@ const headers = [
   "content-type",
   "cookie",
   "if-none-match",
+  "mcp-method",
+  "mcp-name",
   "mcp-protocol-version",
   "mcp-session-id",
   "origin",
@@ -18,11 +20,23 @@ const headers = [
 ];
 
 /** Preserve the configured public origin behind TLS termination. Expose no emulator endpoints. */
-export async function gateway(local: Miniflare, origin: string, port: number, bind: string) {
+export async function gateway(
+  local: Miniflare,
+  origin: string,
+  port: number,
+  bind: string,
+  ready: () => Promise<void>,
+) {
   const host = new URL(origin).host;
 
   async function serve(input: IncomingMessage, output: ServerResponse) {
     const path = input.url;
+
+    if (path === "/healthz" && input.method === "GET") {
+      await ready();
+
+      return output.writeHead(204, { "cache-control": "no-store" }).end();
+    }
 
     if (!path?.startsWith("/") || input.headers.host !== host) return output.writeHead(400).end();
     const url = new URL(origin + path);
@@ -77,7 +91,28 @@ export async function gateway(local: Miniflare, origin: string, port: number, bi
     if (cookies.length) output.setHeader("set-cookie", cookies);
     output.writeHead(response.status);
 
-    return output.end(Buffer.from(await response.arrayBuffer()));
+    if (!response.body) return output.end();
+    const reader = response.body.getReader();
+    output.on("close", () => {
+      void reader.cancel().catch(() => undefined);
+    });
+
+    while (!output.destroyed) {
+      const next = await reader.read();
+
+      if (next.done) break;
+
+      if (!output.write(next.value)) {
+        const controller = new AbortController();
+        const close = () => controller.abort();
+        output.once("close", close);
+        await once(output, "drain", { signal: controller.signal }).finally(() =>
+          output.off("close", close),
+        );
+      }
+    }
+
+    return output.end();
   }
 
   const server = createServer((input, output) => {

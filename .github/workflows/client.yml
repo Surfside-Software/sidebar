@@ -1,0 +1,115 @@
+name: Native client
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Assemble a private GitHub release draft for this version
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, platform: linux-x64 }
+          - { os: ubuntu-24.04-arm, platform: linux-arm64 }
+          - { os: macos-15-intel, platform: darwin-x64 }
+          - { os: macos-15, platform: darwin-arm64 }
+          - { os: windows-2025, platform: win32-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm effect:setup
+      - run: pnpm --dir cli verify
+      - run: pnpm --dir cli measure
+      - run: pnpm package:client
+      - if: matrix.platform == 'linux-x64'
+        run: node scripts/test-package.ts
+      - name: Stage the native executable and its original digest
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          mkdir native
+          cp release/v*/sidebar-${{ matrix.platform }}* native/
+          cp release/v*/SHA256SUMS native/${{ matrix.platform }}.sha256
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v6
+        with:
+          name: binary-${{ matrix.platform }}
+          path: native/
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    if: github.event_name == 'workflow_dispatch'
+    needs: smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: binary-*
+          path: native
+          merge-multiple: true
+      - name: Verify layout and pack exact optional dependencies
+        run: |
+          version=$(node -p 'require("./cli/package.json").version')
+          (cd native && sha256sum --check ./*.sha256)
+          mkdir -p "release/v$version"
+          cp native/sidebar-* "release/v$version/"
+          pnpm package:client --assemble
+          diff <(sort native/*.sha256) <(sort "release/v$version/SHA256SUMS")
+          for folder in release/v*/npm/*; do
+            npm pack "$folder" --ignore-scripts --pack-destination release
+          done
+          sha256sum release/*.tgz > release/packages.sha256
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release
+          path: |
+            release/v*/sidebar-*
+            release/v*/SHA256SUMS
+            release/*.tgz
+            release/packages.sha256
+          if-no-files-found: error
+          retention-days: 7
+  draft:
+    needs: assemble
+    if: inputs.draft && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    environment: release
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release
+          path: release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check release/packages.sha256
+          cd release/v*/
+          sha256sum --check SHA256SUMS
+          version=$(basename "$PWD")
+          gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Sidebar $version" --generate-notes sidebar-* SHA256SUMS

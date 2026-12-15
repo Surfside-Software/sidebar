@@ -7,6 +7,7 @@ import type { WebsiteEnv } from "../alchemy.run.ts";
 import { Operation, InspectorAction } from "./agents.ts";
 import { pilotAuth, scopes } from "./auth.ts";
 import { operations } from "./operations.ts";
+import { WakeAction } from "./wake.ts";
 import { httpMcp } from "./http-mcp.ts";
 import { Name, Id } from "./inbox.ts";
 import { login, codePage, settingsPage, consentPage, page } from "./account-pages.ts";
@@ -29,6 +30,10 @@ const redirect = (location: string, cookie?: string | null) => {
 };
 
 const Next = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ url: Schema.String })));
+
+const parseWake = Schema.decodeOption(Schema.fromJsonString(WakeAction), {
+  onExcessProperty: "error",
+});
 
 const parseAccess = Schema.decodeOption(Schema.fromJsonString(InspectorAction), {
   onExcessProperty: "error",
@@ -130,7 +135,13 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     return auth.handler(request);
   }
 
-  if (pathname === "/mcp" || pathname === "/pilot/notices" || pathname === "/api/v1/operations") {
+  if (
+    pathname === "/mcp" ||
+    pathname === "/pilot/notices" ||
+    pathname === "/api/v1/operations" ||
+    pathname === "/api/v1/presence" ||
+    pathname === "/api/v1/wake"
+  ) {
     const grant = await auth.api.verifySidebar({ headers: request.headers }).catch(() => null);
 
     if (!grant)
@@ -151,7 +162,62 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     const run = (operation: Operation) =>
       member({ kind: "agent", owner: membership.address, clientId: grant.clientId, operation });
 
-    if (pathname === "/mcp") return httpMcp(request, run);
+    if (pathname === "/api/v1/presence") {
+      if (request.method !== "POST") return bad(405);
+
+      return member({ kind: "presence", owner: membership.address, clientId: grant.clientId });
+    }
+
+    if (pathname === "/api/v1/wake") {
+      if (request.method !== "POST") return bad(405);
+
+      if (request.headers.get("content-type")?.split(";")[0] !== "application/json")
+        return bad(415);
+      const action = parseWake(await request.text());
+
+      if (Option.isNone(action)) return bad();
+
+      return member({
+        kind: "wake",
+        owner: membership.address,
+        clientId: grant.clientId,
+        operation: action.value,
+      });
+    }
+
+    if (pathname === "/mcp") {
+      return httpMcp(request, run, {
+        origin,
+        secret,
+        space: membership.space,
+        owner: membership.address,
+        clientId: grant.clientId,
+        urls: env.SIDEBAR_WEBHOOK_URLS,
+        event: async (operation) => {
+          const verified = await auth.api
+            .verifySidebar({ headers: request.headers })
+            .catch(() => null);
+
+          if (!verified || verified.clientId !== grant.clientId) return bad(403);
+          const current = await db.resolve(verified, local);
+
+          if (
+            !current ||
+            current.address !== membership.address ||
+            current.space !== membership.space
+          )
+            return bad(403);
+          const route = await access(current);
+
+          return route({
+            kind: "event",
+            owner: current.address,
+            clientId: verified.clientId,
+            operation,
+          });
+        },
+      });
+    }
 
     if (pathname === "/api/v1/operations") {
       const connected = await run(Operation.cases.Connect.make({}));
@@ -290,6 +356,8 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
     if (Option.isNone(input)) return bad();
     const value = input.value;
+
+    if ("wake" in value) return member({ kind: "browser", owner, wake: value });
 
     if ("issueId" in value) return member({ kind: "browser", owner, triage: value });
 

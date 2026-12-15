@@ -3,6 +3,11 @@ services:
     build: .
     restart: unless-stopped
     init: true
+    read_only: true
+    tmpfs: ["/tmp:mode=1777,size=256m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
     ports:
       - "127.0.0.1:${SIDEBAR_PORT:-8787}:8787"
     environment:
@@ -10,6 +15,7 @@ services:
       SIDEBAR_OWNER: ${SIDEBAR_OWNER:?Set the initial owner's email}
       SIDEBAR_HANDLE: ${SIDEBAR_HANDLE:-owner}
       SIDEBAR_SECRET: ${SIDEBAR_SECRET:?Set a random, persistent signing secret}
+      SIDEBAR_WEBHOOK_URLS: ${SIDEBAR_WEBHOOK_URLS:-}
       SIDEBAR_FROM: ${SIDEBAR_FROM:?Set a verified sending address}
       SIDEBAR_MAIL_URL: ${SIDEBAR_MAIL_URL:?Set a mail provider endpoint}
       SIDEBAR_MAIL_TOKEN: ${SIDEBAR_MAIL_TOKEN:?Set the mail provider key}

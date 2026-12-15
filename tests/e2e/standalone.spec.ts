@@ -2,9 +2,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, test } from "@playwright/test";
 import { Schema } from "effect";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { link, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -31,7 +31,7 @@ test("an independent installation restores membership, a paired client, evidence
   const volume = join(temp, "original");
   const backup = join(temp, "archive");
   const restored = join(temp, "restored");
-  const bin = resolve("release/sidebar");
+  const bin = resolve("cli/dist", process.platform === "win32" ? "sidebar.exe" : "sidebar");
   const env = { ...process.env, HOME: temp, USERPROFILE: temp };
   const key = crypto.randomUUID();
   const owner = "pilot@example.invalid";
@@ -77,22 +77,23 @@ test("an independent installation restores membership, a paired client, evidence
   };
 
   await mkdir(volume, { mode: 0o700 });
+
+  const archive = (...args: string[]) =>
+    spawnSync(bin, args, { cwd: temp, env, timeout: 10000 }).status;
+
   let stop = await standalone(config, volume, port, "127.0.0.1");
   const client = new Client({ name: "portable-test", version: "1" });
 
   try {
+    expect((await page.request.get(origin + "/healthz")).status()).toBe(204);
     expect((await page.request.get(origin + "/api/workspace")).status()).toBe(404);
     expect((await page.request.get(origin + "/pilot/workspace")).status()).toBe(401);
 
-    const pair = spawn(
-      process.execPath,
-      [join(bin, "sidebar.mjs"), "connect", "review", "--origin", origin],
-      {
-        cwd: temp,
-        env,
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    );
+    const pair = spawn(bin, ["setup", "--profile", "review", "--server", origin], {
+      cwd: temp,
+      env,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
 
     const done = once(pair, "exit");
 
@@ -122,8 +123,8 @@ test("an independent installation restores membership, a paired client, evidence
 
     await client.connect(
       new StdioClientTransport({
-        command: process.execPath,
-        args: [join(bin, "mcp.mjs"), "Codex", "--pilot", "review"],
+        command: bin,
+        args: ["mcp", "--profile", "review"],
         cwd: temp,
         env: { HOME: temp, USERPROFILE: temp },
         stderr: "ignore",
@@ -172,15 +173,76 @@ test("an independent installation restores membership, a paired client, evidence
 
     await check();
     await page.goto("about:blank");
+    expect(archive("backup", "--data", volume, "--to", backup)).toBe(1);
     await stop();
-    await cp(volume, backup, { recursive: true });
+    const other = join(temp, "private-file");
+    const hardlink = join(volume, "linked");
+    await writeFile(other, "synthetic");
+    await link(other, hardlink);
+    expect(archive("backup", "--data", volume, "--to", backup)).toBe(1);
+    await rm(hardlink);
+    expect(archive("backup", "--data", volume, "--to", backup)).toBe(0);
+    expect(archive("restore", "--data", volume, "--from", backup)).toBe(1);
     stop = await standalone(config, volume, port, "127.0.0.1");
     await check();
     await page.goto("about:blank");
     await stop();
-    await cp(backup, restored, { recursive: true });
+    expect(archive("restore", "--data", restored, "--from", backup)).toBe(0);
+    await writeFile(join(backup, "damage"), "unexpected", { flag: "wx" });
+    expect(archive("restore", "--data", join(temp, "damaged"), "--from", backup)).toBe(1);
+    await expect(
+      standalone({ ...config, SIDEBAR_SECRET: crypto.randomUUID() }, restored, port, "127.0.0.1"),
+    ).rejects.toThrow("Configuration mismatch");
     stop = await standalone(config, restored, port, "127.0.0.1");
     await check();
+
+    if (process.platform !== "win32") {
+      await page.goto("about:blank");
+      await stop();
+      const settings = join(temp, "server.env");
+      await writeFile(
+        settings,
+        Object.entries(config)
+          .map(([key, value]) => key + "=" + value)
+          .join("\n"),
+        { mode: 0o600 },
+      );
+
+      expect(
+        archive("serve", "--config", settings, "--data", temp, "--runtime", resolve(".")),
+      ).toBe(1);
+
+      const runtime = spawn(
+        bin,
+        [
+          "serve",
+          "--config",
+          settings,
+          "--runtime",
+          resolve("."),
+          "--port",
+          String(port),
+          "--data",
+          restored,
+        ],
+        { env, cwd: temp, stdio: "ignore" },
+      );
+
+      const exit = once(runtime, "exit");
+      stop = async () => {
+        if (runtime.exitCode === null) runtime.kill("SIGTERM");
+        await exit;
+      };
+
+      await expect
+        .poll(async () =>
+          fetch(origin + "/healthz")
+            .then((result) => result.status)
+            .catch(() => 0),
+        )
+        .toBe(204);
+      await check();
+    }
   } finally {
     await client.close();
     await stop();

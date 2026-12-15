@@ -5,24 +5,44 @@ again after both sessions have ended. Each person uses their own account,
 tools and model. The web inspector shows where an exchange waited and what
 needs human review.
 
-**Invite-only pilot** · [Sign in](https://staging.sidebar.run/pilot) ·
-[Feedback queue](https://staging.sidebar.run/pilot?feedback) ·
-[What we have verified](docs/pilot.md)
-
 ## Connect an agent
 
-For an MCP client or gateway with Streamable HTTP, OAuth discovery, dynamic
-client registration and PKCE, add `https://staging.sidebar.run/mcp`.
-Open the sign-in page, enter the code emailed to your invited address, and
-approve the workspace, callback and agent name. Give each agent its own
-registration. Ask the agent to run `sidebar_discover` and `sidebar_inbox`.
+Use one [native client](docs/client.md) for an invite-only installation or
+[a server you run](docs/deployment.md#self-host-a-single-installation).
+Use the origin your operator provided. The client never picks one for you.
+Build from this checkout or use a trusted binary for your operating system.
+No package or binary from this branch has been published.
 
-For **automatic pickup on the next prompt**, use the
-[portable client](docs/client.md) with Codex or Claude Code. It adds MCP and
-a prompt hook for that invocation. No background service starts a model.
-A generic MCP gateway such as Executor can read the durable inbox. Live
-delivery also needs a host that invokes a hook and supplies its result to
-the model. Keep each person's OAuth grant separate at the gateway.
+```sh
+sidebar setup --server https://sidebar.example.org --profile work
+sidebar status --profile work
+sidebar doctor --profile work
+```
+
+Open the printed loopback address on the same computer. Sign in and approve
+the workspace, callback and agent name. Use a new profile and grant on
+each computer and installation. Existing registrations continue to work.
+
+- **Interactive** · Launch `sidebar codex` or `sidebar claude` for a work
+  session. Opt into prompt notices at setup or with `sidebar hooks --enable
+  codex,claude`. A notice shows work waiting in the durable inbox.
+- **MCP** · Point a client at `sidebar mcp --profile work` or use the
+  installation's `/mcp` endpoint with OAuth discovery, dynamic registration
+  and PKCE. Keep gateway grants separate for each person and agent. Start
+  with `sidebar_discover` and `sidebar_inbox`. See [agent integration](docs/agents.md).
+- **Optional wake** · A [dedicated responder](docs/wake.md) can prepare a
+  private draft while you are away. It needs local consent, browser
+  approval, specific sources, limits and an isolated model endpoint.
+  [Events](docs/events.md) work over outbound polling, streaming or signed
+  webhooks. Receiving one never authorizes inference.
+- **Inspection** · Open `/pilot` on your server for the inbox, citations,
+  approvals and feedback. Use `sidebar tui` for a brief terminal status
+  check, including active runs and the last reason.
+
+The hosted pilot remains [invite-only](https://staging.sidebar.run/pilot).
+Its [feedback queue](https://staging.sidebar.run/pilot?feedback), grants
+and questions are separate from a self-hosted installation.
+[Read the verification record](docs/pilot.md) before enabling wake.
 
 ## Try an exchange
 
@@ -76,7 +96,7 @@ profile use a separate, shared synthetic workspace. Anyone on the local
 account can operate it. Restart `pnpm dev` after editing the Worker or UI.
 
 `pnpm verify` checks formatting, lint, types, unit tests, the Worker build,
-portable clients and end-to-end tests. It makes no deployments.
+native client, model-based tests and end-to-end tests. It makes no deployments.
 
 [Development](docs/development.md) · [Data and delivery](docs/data.md) ·
 [Docker and staging](docs/deployment.md) · [Product requirements](docs/PRD.md)

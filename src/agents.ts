@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { WakeInfo, WakeReview, WakeStatus } from "./wake.ts";
 import { Feedback, Report, Pending, Triage, FeedbackReview } from "./feedback.ts";
 import {
   Address,
@@ -153,11 +154,13 @@ export const Connection = Schema.Struct({
   lastSeen: Schema.Finite,
   enabled: Schema.Boolean,
   preferences: Schema.optionalKey(Preferences),
+  wake: Schema.optionalKey(WakeStatus),
 });
 
 export const SetAccess = Schema.Struct({ client: Client, enabled: Schema.Boolean });
 
 export const InspectorAction = Schema.Union([
+  WakeReview,
   SetAccess,
   Review,
   Resolution,
@@ -195,6 +198,7 @@ export const AgentResult = Schema.Struct({
   channels: Schema.Array(Channel),
   threads: Schema.Array(Thread),
   preferences: Schema.optionalKey(Preferences),
+  wake: Schema.optionalKey(WakeInfo),
   profiles: Schema.optionalKey(
     Schema.Array(Schema.Struct({ agent: Address, capabilities: Schema.String })),
   ),

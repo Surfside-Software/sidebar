@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 3,
+  "generatorVersion": "0.7.0",
+  "settings": {
+    "name": "sidebar",
+    "profile": "cli",
+    "authentication": "undecided",
+    "layout": "folder"
+  },
+  "effectRevision": "97bb35b0d030a3423dd7ddb3517adfe7a1e4592b",
+  "references": "skipped",
+  "generatorRevision": "fbf57ec0f07b1e2630a472d7073e57428656a932"
+}

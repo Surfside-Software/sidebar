@@ -1,19 +1,7 @@
-import { mkdir, readFile, rename, writeFile, rmdir, stat } from "node:fs/promises";
+import { link, unlink, mkdir, readFile, rename, writeFile, rmdir, stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { delivery } from "../src/hosting.ts";
+import { dirname, join } from "node:path";
 import { Option, Redacted, Schema } from "effect";
-
-export const portable = import.meta.url.endsWith(".mjs");
-const test = !portable && process.argv.includes("--test-workspace");
-
-export const defaultOrigin = test
-  ? "http://127.0.0.1:4173"
-  : portable
-    ? "https://" + delivery.staging
-    : "http://127.0.0.1:5173";
 
 export const Origin = Schema.String.check(
   Schema.makeFilter((value) => {
@@ -28,11 +16,7 @@ export const Origin = Schema.String.check(
   }),
 );
 
-const directory = portable
-  ? join(homedir(), ".sidebar", "grants")
-  : fileURLToPath(new URL(test ? "../.local/test-grants/" : "../.local/grants/", import.meta.url));
-
-const Profile = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,48}$/));
+export const Profile = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,48}$/));
 
 const Tokens = Schema.Struct({
   access_token: Schema.String,
@@ -41,7 +25,7 @@ const Tokens = Schema.Struct({
 });
 
 export const Stored = Schema.Struct({
-  origin: Schema.optionalKey(Origin),
+  origin: Origin,
   clientId: Schema.String,
   expires: Schema.Finite,
   tokens: Tokens,
@@ -51,7 +35,7 @@ const parse = Schema.decodeOption(Schema.fromJsonString(Stored));
 const decodeTokens = Schema.decodeOption(Schema.fromJsonString(Tokens));
 
 /** A local profile selects the OAuth grant. Its name carries no authority on the server. */
-export function profileFile(name: string | undefined) {
+export function profileFile(directory: string, name: string | undefined) {
   if (!Schema.is(Profile)(name)) throw new Error("Choose a short profile name");
 
   return join(directory, name + ".json");
@@ -63,18 +47,26 @@ export async function saveGrant(
   clientId: string,
   tokens: typeof Tokens.Type,
   origin: string,
+  mode: "new" | "rotate" = "rotate",
 ) {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const next = file + "." + crypto.randomUUID();
   const expires = Date.now() + tokens.expires_in * 1000;
   await writeFile(next, JSON.stringify({ origin, clientId, expires, tokens }), {
     mode: 0o600,
     flag: "wx",
   });
-  await rename(next, file);
+
+  if (mode === "new") {
+    try {
+      await link(next, file);
+    } finally {
+      await unlink(next);
+    }
+  } else await rename(next, file);
 }
 
-async function read(file: string) {
+export async function readGrant(file: string) {
   const stored = parse(await readFile(file, "utf8"));
 
   if (Option.isNone(stored)) throw new Error("Invalid grant");
@@ -105,24 +97,27 @@ async function acquire(lock: string, signal: AbortSignal) {
 }
 
 function credential(stored: typeof Stored.Type) {
-  return { key: Redacted.make(stored.tokens.access_token), base: stored.origin ?? defaultOrigin };
+  return {
+    key: Redacted.make(stored.tokens.access_token),
+    base: stored.origin,
+    clientId: stored.clientId,
+  };
 }
 
 /** Serialize refresh across the stdio adapter and any simultaneous prompt hooks. */
-export async function bearer(profile: string | undefined, signal: AbortSignal) {
-  const file = profileFile(profile);
-  const stored = await read(file);
+export async function bearer(file: string, signal: AbortSignal) {
+  const stored = await readGrant(file);
 
   if (stored.expires > Date.now() + 30000) return credential(stored);
   const lock = file + ".lock";
   await acquire(lock, signal);
 
   try {
-    const current = await read(file);
+    const current = await readGrant(file);
 
     if (current.expires > Date.now() + 30000) return credential(current);
 
-    const base = current.origin ?? defaultOrigin;
+    const base = current.origin;
 
     const response = await fetch(base + "/api/auth/oauth2/token", {
       signal,
@@ -141,7 +136,7 @@ export async function bearer(profile: string | undefined, signal: AbortSignal) {
     if (!response.ok || Option.isNone(tokens)) throw new Error("Sign in again");
     await saveGrant(file, current.clientId, tokens.value, base);
 
-    return { key: Redacted.make(tokens.value.access_token), base };
+    return { key: Redacted.make(tokens.value.access_token), base, clientId: current.clientId };
   } finally {
     await rmdir(lock);
   }
