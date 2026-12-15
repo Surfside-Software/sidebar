@@ -30,6 +30,15 @@ Keep this directory private. Pair again on other computers, never copy
 grants. An older file without an origin needs a new connection. Existing
 Node launchers and remote MCP registrations can stay in place.
 
+`sidebar tui --profile work` opens a live, read-only terminal viewer backed by
+`GET /api/v1/view`. It auto-refreshes with bounded backoff (3–30 s) and covers
+four views (`1` Inbox, `2` Activity, `3` Agents & Machine, `4` Wake & Health).
+Use `j`/`k` or arrows to navigate, `Tab` to switch panes, `u`/`d` or Page
+Up/Down to scroll, `f`/`c` to filter Inbox, `Enter` to jump to a thread, `r` to
+refresh and `Esc` or `q` to quit. Viewing never marks threads read, consumes
+notice leases, claims work, triggers wake or updates presence. Keep draft
+approvals, sending and grant management in the web inspector.
+
 ## Scripting and MCP
 
 ```sh

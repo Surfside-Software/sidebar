@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { AgentError, Operation, type Review } from "./agents.ts";
 import { limits } from "./directory.ts";
 import { exchange, forAgent, person, releaseClaim } from "./exchange.ts";
@@ -14,6 +14,7 @@ import {
   type WakeReview,
   type WakeReason,
 } from "./wake.ts";
+import { WakeActivityView, WakeRunView, wakeView, type WakeView } from "./view.ts";
 
 const decodePolicy = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -43,6 +44,19 @@ const decodeRun = Schema.decodeUnknownSync(
 const decodeUsage = Schema.decodeUnknownSync(
   Schema.Struct({ runs: Schema.Int, active: Schema.Int, cents: Schema.Int }),
 );
+
+const decodeRecentRun = Schema.decodeUnknownSync(
+  Schema.Struct({
+    id: Id,
+    client: Address,
+    state: WakeRunView.fields.state,
+    started: Schema.NullOr(Schema.Int),
+    until: Schema.Int,
+    cents: Schema.Int,
+  }),
+);
+
+const parseActivity = Schema.decodeUnknownOption(WakeActivityView);
 
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
 const refused = () => new Response(null, { status: 403 });
@@ -135,6 +149,113 @@ export class WakeStore {
       updated,
       ...this.usage(person(client), now),
     };
+  }
+
+  /** Read-only wake projection for the terminal viewer. Never mutates storage. */
+  viewStatus(client: string, now: number): WakeView | undefined {
+    const config = this.config(client);
+
+    if (!config) return;
+    const { id, state, policy, reason, updated } = config;
+    const waiting = reason === "Draft awaiting review";
+
+    const pending =
+      waiting &&
+      this.sql
+        .exec(
+          "SELECT 1 FROM wake_runs WHERE client=? AND state='draft' AND until>? LIMIT 1",
+          client,
+          now,
+        )
+        .toArray().length;
+
+    const usage = decodeUsage(
+      this.sql
+        .exec(
+          "SELECT COUNT(*) AS runs, COALESCE(SUM(cents),0) AS cents, COALESCE(SUM(state IN ('reserved','active') AND until>?),0) AS active FROM wake_runs WHERE owner=? AND (started>? OR (state='reserved' AND until>?))",
+          now,
+          person(client),
+          now - 86400000,
+          now,
+        )
+        .one(),
+    );
+
+    return wakeView({
+      id,
+      state,
+      policy,
+      reason: waiting && !pending ? "Draft expired" : reason,
+      updated,
+      ...usage,
+    });
+  }
+
+  liveClients(owner: string, now: number) {
+    const active = new Set<string>();
+
+    for (const row of this.sql
+      .exec("SELECT client FROM live_sessions WHERE owner=? AND until>?", owner, now)
+      .toArray()) {
+      if (Schema.is(Address)(row.client)) active.add(row.client);
+    }
+
+    return active;
+  }
+
+  recentRuns(owner: string, visible: ReadonlySet<string>, limit = 20): ReadonlyArray<WakeRunView> {
+    const runs: WakeRunView[] = [];
+
+    for (const row of this.sql
+      .exec(
+        "SELECT id,client,state,started,until,cents FROM wake_runs WHERE owner=? ORDER BY COALESCE(started,until) DESC LIMIT ?",
+        owner,
+        limit,
+      )
+      .toArray()) {
+      const parsed = decodeRecentRun(row);
+
+      if (!visible.has(parsed.id)) continue;
+      runs.push(
+        WakeRunView.make({
+          threadId: parsed.id,
+          client: parsed.client,
+          state: parsed.state,
+          started: parsed.started,
+          until: parsed.until,
+          cents: parsed.cents,
+        }),
+      );
+    }
+
+    return runs;
+  }
+
+  recentActivity(
+    owner: string,
+    visible: ReadonlySet<string>,
+    limit = 25,
+  ): ReadonlyArray<WakeActivityView> {
+    const entries: WakeActivityView[] = [];
+
+    for (const row of this.sql
+      .exec(
+        "SELECT actor,action,target,time FROM audit WHERE actor LIKE ? ORDER BY time DESC, rowid DESC LIMIT 60",
+        owner + "/%",
+      )
+      .toArray()) {
+      const parsed = parseActivity(row);
+
+      if (Option.isNone(parsed)) continue;
+      const item = parsed.value;
+
+      if (!item.target.startsWith(owner + "/") && !visible.has(item.target)) continue;
+      entries.push(item);
+
+      if (entries.length === limit) break;
+    }
+
+    return entries;
   }
 
   reviewed(review: typeof Review.Type, now: number) {

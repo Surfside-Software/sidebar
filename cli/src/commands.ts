@@ -4,11 +4,12 @@ import { Argument, CliConfig, CliOutput, Command, Flag, GlobalFlag } from "effec
 import { join } from "node:path";
 import { AgentResult } from "../../src/agents.ts";
 import { definitions } from "../../src/tools.ts";
+import { ViewerSnapshot } from "../../src/view.ts";
 import packageJson from "../package.json" with { type: "json" };
 import { call, request } from "./client.ts";
 import { ClientFailure, invalid, unavailable } from "./failure.ts";
-import { inspect, lines } from "./inspect.ts";
-import { installationPaths, profiles, select } from "./profiles.ts";
+import { inspect, lines, loadViewerData } from "./inspect.ts";
+import { describeProfile, installationPaths, profiles, select } from "./profiles.ts";
 import { doctor } from "./doctor.ts";
 import { configureHooks, hooks, launch } from "./harness.ts";
 import { install } from "./install.ts";
@@ -136,6 +137,7 @@ const schema = Command.make("schema", {}, () =>
         tools: definitions.map((entry) => entry.tool),
         schemas: {
           AgentResult: Schema.toJsonSchemaDocument(AgentResult),
+          ViewerSnapshot: Schema.toJsonSchemaDocument(ViewerSnapshot),
           WakePolicy: Schema.toJsonSchemaDocument(LocalPolicy),
           Error: Schema.toJsonSchemaDocument(Schema.Struct(ClientFailure.fields)),
         },
@@ -184,16 +186,17 @@ const tui = Command.make("tui", {}, () =>
 
     if (json || !process.stdin.isTTY || !process.stdout.isTTY)
       return yield* invalid("Use tui in an interactive terminal without --json.");
-    const info = yield* inspect(profile);
+    const info = yield* describeProfile(profile);
+    const initial = yield* loadViewerData(profile);
 
     const { show } = yield* Effect.tryPromise({
       try: () => import("./tui.ts"),
       catch: () => unavailable("OpenTUI could not load on this platform."),
     });
 
-    yield* show(profile, info);
+    yield* show(profile, info, initial);
   }),
-).pipe(Command.withDescription("Inspect connection status in this terminal."));
+).pipe(Command.withDescription("Open the live read-only terminal viewer for this profile."));
 
 const diagnose = Command.make("doctor", {}, () =>
   Effect.gen(function* () {

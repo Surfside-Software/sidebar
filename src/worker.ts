@@ -49,6 +49,7 @@ import {
 import { installation } from "./installation.ts";
 import { pilot } from "./pilot.ts";
 import { isSample, sampleThreads } from "./sample.ts";
+import { DirectoryAgentView, OwnAgentView, ViewerSnapshot } from "./view.ts";
 
 const Context = Schema.Struct({
   space: WorkspaceName,
@@ -82,6 +83,11 @@ const MemberRequest = Schema.Union([
     resolve: Schema.optionalKey(Resolution),
     triage: Schema.optionalKey(Triage),
     feedback: Schema.optionalKey(FeedbackReview),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("view"),
+    owner: Address,
+    clientId: Schema.String,
   }),
   Schema.Struct({
     kind: Schema.Literal("presence"),
@@ -419,9 +425,16 @@ export class Workspace extends DurableObject {
 
     if (!grant || !Schema.is(Address)(grant.address)) return denied("Access denied", 403);
 
-    if (input.kind === "event" || input.kind === "wake" || input.kind === "presence") {
+    if (
+      input.kind === "view" ||
+      input.kind === "event" ||
+      input.kind === "wake" ||
+      input.kind === "presence"
+    ) {
       if (!this.connections().some((entry) => entry.enabled && entry.client === grant.address))
         return denied("Access denied", 403);
+
+      if (input.kind === "view") return Response.json(this.view(grant.address, now, context));
 
       if (input.kind === "presence") {
         if (this.preferences(grant.address).notices) this.wake.live(grant.address, now);
@@ -439,6 +452,72 @@ export class Workspace extends DurableObject {
     }
 
     return this.agent(grant.address, input.operation, now, context);
+  }
+
+  /** Strictly read-only workspace snapshot for the live terminal viewer. Never mutates state. */
+  private view(client: typeof Address.Type, now: number, context: typeof Context.Type) {
+    const owner = context.address;
+    const threads: Thread[] = [];
+    const unread: string[] = [];
+    const visibleIds = new Set<string>();
+    const unreadQuery = Operation.cases.Inbox.make({ status: "unread" });
+
+    for (const row of this.records()) {
+      if (isSample(row.id) || !visibleTo(row, client)) continue;
+      visibleIds.add(row.id);
+
+      if (threads.length >= 100) continue;
+      const seen = this.progress(client, row.id)?.seen ?? -1;
+
+      if (matchesStatus(row, unreadQuery, client, seen)) unread.push(row.id);
+      threads.push(publicThread(forAgent(row, client, now), client, false));
+    }
+
+    const live = this.wake.liveClients(owner, now);
+    const ownAgents: OwnAgentView[] = [];
+    const directory: DirectoryAgentView[] = [];
+
+    for (const entry of this.connections()) {
+      if (!Schema.is(Address)(entry.client)) continue;
+      const entryOwner = person(entry.client);
+
+      if (entryOwner === owner) {
+        const prefs = this.preferences(entry.client);
+        const wake = this.wake.viewStatus(entry.client, now);
+        ownAgents.push(
+          OwnAgentView.make({
+            client: entry.client,
+            enabled: entry.enabled,
+            lastSeen: entry.lastSeen,
+            live: live.has(entry.client),
+            notices: prefs.notices,
+            ...(entry.client === client ? { following: prefs.following } : undefined),
+            capabilities: prefs.capabilities,
+            ...(wake ? { wake } : undefined),
+          }),
+        );
+      }
+
+      if (entry.enabled && context.people.includes(entryOwner)) {
+        const { capabilities } = this.preferences(entry.client);
+        directory.push(DirectoryAgentView.make({ client: entry.client, capabilities }));
+      }
+    }
+
+    return ViewerSnapshot.make({
+      serverTime: now,
+      workspace: context.space,
+      owner,
+      client,
+      channels: context.channels,
+      people: context.people,
+      threads,
+      unread,
+      ownAgents,
+      directory,
+      wakeRuns: this.wake.recentRuns(owner, visibleIds),
+      wakeActivity: this.wake.recentActivity(owner, visibleIds),
+    });
   }
 
   private agent(client: Client, op: Operation, now: number, context?: typeof Context.Type) {
