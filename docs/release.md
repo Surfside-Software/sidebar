@@ -14,18 +14,23 @@ The first npm staging of a new name creates a **public** placeholder.
 - Sidebar's own code uses the [MIT license](../LICENSE). Keep the license
   and notices with copies. The root license does not relicense third-party
   components, the Effect reference or the vendored lint plugins.
-- Review the exact binaries and the generated `THIRD-PARTY-NOTICES.txt`.
-  Packaging collects production dependency license files, including the
-  OpenTUI native notices and FFmpeg build information. The Bun notice is
-  from [Bun 1.4.4](https://github.com/oven-sh/bun/blob/bun-v1.4.4/LICENSE.md).
-  Update it with the runtime. Check the linked libraries and supply any
-  additional notices for the distributed build.
-- Before distributing binaries, provide the corresponding sources, build
-  inputs and relinking instructions required by the included LGPL components.
-  Check Bun's JavaScriptCore/WebKit and OpenTUI's FFmpeg in particular.
-  Rehearse rebuilding from the exact release commit with the pinned Bun,
-  OpenTUI and lockfile. The notices alone do not fulfill these obligations.
-  Never attach private source to a public release without permission.
+- Review the exact binaries, the generated `THIRD-PARTY-NOTICES.txt` and the
+  [rebuilding and relinking guide](../cli/licenses/RELINKING.md). Packaging
+  collects all bundled production dependency license files (including the
+  OpenTUI native notices, FFmpeg build information and root OAuth dependencies
+  bundled into the CLI), plus `RELINKING.md`. The Bun notice is from
+  [Bun 1.4.4](https://github.com/oven-sh/bun/blob/bun-v1.4.4/LICENSE.md).
+  Update these notices and pinned source revisions whenever updating Bun,
+  OpenTUI or bundled dependencies.
+- Before distributing binaries, review the corresponding sources, build inputs
+  and relinking instructions required by the statically linked LGPL components
+  (Bun's JavaScriptCore/WebKit and TinyCC, and OpenTUI's FFmpeg). See
+  [RELINKING.md](../cli/licenses/RELINKING.md) for the exact pinned commits,
+  archive SHA-256 digests and relinking steps. Rehearse rebuilding from the
+  exact release commit with the pinned Bun, OpenTUI and lockfile, and ensure
+  corresponding sources remain available for the required period. Notices and
+  technical guides alone do not constitute legal clearance. Never attach
+  private source to a public release without permission.
 
 ## Native client
 

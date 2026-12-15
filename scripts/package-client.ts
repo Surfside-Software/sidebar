@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { chmod, copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { chmod, copyFile, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import { Schema } from "effect";
 import metadata from "../cli/package.json" with { type: "json" };
@@ -8,6 +8,7 @@ import metadata from "../cli/package.json" with { type: "json" };
 const packageName = "@surfside-software/sidebar";
 const repository = { type: "git", url: "git+https://github.com/Surfside-Software/sidebar.git" };
 const notices = "THIRD-PARTY-NOTICES.txt";
+const relinking = "RELINKING.md";
 const platforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64"] as const;
 
 const current = Schema.decodeUnknownSync(Schema.Literals(platforms))(
@@ -42,35 +43,60 @@ const report = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(dependency))),
 )(await text(process.stdin));
 
-const dependencies = Object.values(report).flat();
+const dependencies = Object.values(report)
+  .flat()
+  .sort((a, b) => a.name.localeCompare(b.name));
 
 if (!dependencies.some(({ name }) => name === "@opentui/core-" + current))
   throw new Error("Missing native OpenTUI license information");
 
 const terms = [
+  "Sidebar Rebuilding and Relinking Guide — RELINKING.md",
+  await readFile("cli/licenses/RELINKING.md", "utf8"),
   "Bun 1.4.4 — https://github.com/oven-sh/bun/blob/bun-v1.4.4/LICENSE.md",
   await readFile("cli/licenses/Bun-1.4.4.txt", "utf8"),
   await readFile("cli/licenses/LGPL-2.0.txt", "utf8"),
 ];
 
-for (const { name, paths } of dependencies) {
-  for (const path of paths) {
-    const files = (await readdir(path)).filter((file) =>
-      /^(license|notice|thirdpartynotice|authors-|patents-|ffmpeg-source)/i.test(file),
-    );
+const seen = new Set<string>();
 
-    if (!files.length) throw new Error("Missing license for " + name);
+async function appendNotices(name: string, path: string) {
+  const label = name === "@opentui/core-" + current ? "@opentui/core native libraries" : name;
 
-    for (const file of files.sort()) {
-      const label = name === "@opentui/core-" + current ? "@opentui/core native libraries" : name;
-      terms.push(label + " — " + file, await readFile(join(path, file), "utf8"));
-    }
+  if (seen.has(label)) return;
+  seen.add(label);
+
+  const files = (await readdir(path)).filter((file) =>
+    /^(license|notice|thirdpartynotice|authors-|patents-|ffmpeg-source)/i.test(file),
+  );
+
+  if (!files.length) throw new Error("Missing license for " + name);
+
+  for (const file of files.sort()) {
+    terms.push(label + " — " + file, await readFile(join(path, file), "utf8"));
   }
+}
+
+for (const { name, paths } of dependencies) {
+  for (const path of paths) await appendNotices(name, path);
+}
+
+const sdkRoot = await realpath(resolve("node_modules", "@modelcontextprotocol/sdk"));
+const sdkDeps = dirname(dirname(sdkRoot));
+
+for (const [name, dir] of [
+  ["@modelcontextprotocol/sdk", sdkRoot],
+  ["pkce-challenge", await realpath(join(sdkDeps, "pkce-challenge"))],
+  ["zod", await realpath(join(sdkDeps, "zod"))],
+] as const) {
+  await appendNotices(name, dir);
 }
 
 await writeFile(join(directory, notices), terms.join("\n\n"));
 
 await copyFile("LICENSE", join(directory, "LICENSE"));
+
+await copyFile("cli/licenses/RELINKING.md", join(directory, relinking));
 
 for (const target of all ? platforms : [current]) {
   const [os, cpu] = target.split("-");
@@ -89,12 +115,13 @@ for (const target of all ? platforms : [current]) {
   await copyFile(file, join(platform, binary));
   await copyFile("LICENSE", join(platform, "LICENSE"));
   await copyFile(join(directory, notices), join(platform, notices));
+  await copyFile(join(directory, relinking), join(platform, relinking));
   await json(platform, {
     name,
     version: metadata.version,
     os: [os],
     cpu: [cpu],
-    files: [binary, notices],
+    files: [binary, notices, relinking],
     license: metadata.license,
     repository,
   });

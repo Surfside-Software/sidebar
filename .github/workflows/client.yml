@@ -93,7 +93,7 @@ jobs:
             npm pack "$folder" --ignore-scripts --pack-destination release
           done
           (cd release && sha256sum ./*.tgz > packages.sha256)
-          (cd "release/v$version" && sha256sum LICENSE THIRD-PARTY-NOTICES.txt >> SHA256SUMS)
+          (cd "release/v$version" && sha256sum LICENSE THIRD-PARTY-NOTICES.txt RELINKING.md >> SHA256SUMS)
       - uses: actions/upload-artifact@v6
         with:
           name: release
@@ -102,6 +102,7 @@ jobs:
             release/v*/SHA256SUMS
             release/v*/LICENSE
             release/v*/THIRD-PARTY-NOTICES.txt
+            release/v*/RELINKING.md
             release/*.tgz
             release/packages.sha256
           if-no-files-found: error
@@ -147,7 +148,7 @@ jobs:
           shopt -s nullglob
           gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
             --title "Sidebar $version" --generate-notes sidebar-* LICENSE THIRD-PARTY-NOTICES.txt \
-            SHA256SUMS ../packages.sha256 *.sigstore.json ../*.sigstore.json
+            RELINKING.md SHA256SUMS ../packages.sha256 *.sigstore.json ../*.sigstore.json
 
   stage-npm:
     needs: draft

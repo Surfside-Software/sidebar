@@ -139,6 +139,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     pathname === "/mcp" ||
     pathname === "/pilot/notices" ||
     pathname === "/api/v1/operations" ||
+    pathname === "/api/v1/view" ||
     pathname === "/api/v1/presence" ||
     pathname === "/api/v1/wake"
   ) {
@@ -161,6 +162,12 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
     const run = (operation: Operation) =>
       member({ kind: "agent", owner: membership.address, clientId: grant.clientId, operation });
+
+    if (pathname === "/api/v1/view") {
+      if (request.method !== "GET") return bad(405);
+
+      return member({ kind: "view", owner: membership.address, clientId: grant.clientId });
+    }
 
     if (pathname === "/api/v1/presence") {
       if (request.method !== "POST") return bad(405);
