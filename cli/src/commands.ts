@@ -1,6 +1,7 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, Layer, Option, Schema } from "effect";
 import { Argument, CliConfig, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
+import { join } from "node:path";
 import { AgentResult } from "../../src/agents.ts";
 import { definitions } from "../../src/tools.ts";
 import packageJson from "../package.json" with { type: "json" };
@@ -292,8 +293,57 @@ const work = (host: "codex" | "claude") =>
       }),
   ).pipe(Command.withDescription("Launch a scoped work session. Pass host flags after --."));
 
+const data = Flag.String("data").pipe(Flag.withDefault(""));
+
+const server = Command.make(
+  "serve",
+  {
+    config: Flag.String("config"),
+    data,
+    runtime: Flag.String("runtime").pipe(Flag.withDefault("")),
+    image: Flag.String("image").pipe(Flag.withDefault("")),
+    port: Flag.Int("port").pipe(Flag.withDefault(8787)),
+  },
+  (settings) =>
+    Effect.gen(function* () {
+      const { profile, json } = yield* options;
+
+      if (json) return yield* invalid("Run the server in the foreground without --json.");
+      const { serve } = yield* Effect.promise(() => import("./server.ts"));
+      yield* serve({ ...settings, data: settings.data || join(profile.root, "server") });
+    }),
+).pipe(
+  Command.withDescription(
+    "Start a standalone installation on loopback using Docker or a built --runtime directory.",
+  ),
+);
+
+const snapshot = (action: "backup" | "restore") =>
+  Command.make(
+    action,
+    {
+      data,
+      directory: Flag.String(action === "backup" ? "to" : "from"),
+    },
+    ({ data, directory }) =>
+      Effect.gen(function* () {
+        const { profile, json } = yield* options;
+        const volume = data || join(profile.root, "server");
+        const { archive } = yield* Effect.promise(() => import("./server.ts"));
+
+        const result = yield* action === "backup"
+          ? archive(action, volume, directory)
+          : archive(action, directory, volume);
+
+        yield* report(json, result, (info) => "Verified snapshot " + info.sha256);
+      }),
+  ).pipe(Command.withDescription("Copy a stopped installation or restore into a new directory."));
+
 const commands = [
   onboard,
+  server,
+  snapshot("backup"),
+  snapshot("restore"),
   list,
   status,
   agents,

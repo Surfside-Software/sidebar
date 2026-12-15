@@ -76,7 +76,7 @@ runtime. Use one replica per volume.
    smoke test, `http://127.0.0.1:8787` is also a valid origin.
 4. Open `/pilot` and sign in as the configured owner. Invite members in
    **Filters and tools → Workspace**. Each member can add `/mcp` on this
-   origin or follow [the client guide](client.md) with `--origin`.
+   origin or follow [the client guide](client.md) with `--server`.
 
 A temporary provider failure leaves the invitation available for retry.
 Use the same email and handle to resend. Sign-in codes, client grants and
@@ -112,3 +112,67 @@ has its references, and feedback and revocations agree with the backup.
 Review grants and removals made after the snapshot before reopening access.
 Changing the origin requires new agent connections. Cloudflare recovery
 requires a separate D1 and Durable Object recovery plan.
+
+### Foreground server
+
+For a local build, install dependencies and build the web assets and CLI
+as in the development guide. Use an absolute, private configuration file
+with the keys from .env.example. Keep the config outside the volume.
+This example runs the matching built checkout with Node 26.14+, Miniflare
+and its native workerd package. Use --port to change 8787.
+
+```sh
+chmod 600 "$HOME/sidebar.env"
+cli/dist/sidebar serve --config "$HOME/sidebar.env" --runtime "$PWD" --data "$HOME/sidebar-data"
+```
+
+Without --runtime the client uses Docker. To test without a registry,
+build a local image and select it explicitly. Both commands run the same
+Worker and serve only on loopback. The container also needs a local Docker
+daemon and read/write access to the data directory. The default directory
+is ~/.sidebar/server. Avoid network filesystems for SQLite.
+
+```sh
+docker build -t sidebar:local .
+sidebar serve --image sidebar:local --config "$HOME/sidebar.env"
+```
+
+A released version defaults to ghcr.io/surfside-software/sidebar at the
+client version. There is no published image from this change. After an
+approved release, set SIDEBAR_IMAGE to a pinned tag or digest and run
+`docker compose -f compose.yaml -f compose.image.yaml up -d --wait`.
+This requires Compose 2.24.4+ and replaces the build context. Use both
+files for subsequent commands. To upgrade, stop, export, retain the
+previous image, select the new version, then run up and verify. For
+rollback, use the prior version against a clean restore of its backup.
+The image workflow builds and tests locally on PRs. Only an explicit
+publish dispatch on main through the release environment can push to GHCR.
+
+For a private tailnet, point a private HTTPS reverse proxy such as
+Tailscale Serve at http://127.0.0.1:8787 with the canonical tailnet
+hostname as Host. Restrict access with tailnet policy. Avoid Funnel and
+public listeners. Configure the same HTTPS origin before first boot,
+preserve streaming responses without proxy buffering and confirm
+`GET /healthz` returns 204. This checks SQLite readiness after
+migrations. It never sends mail. Test sign-in separately. An HTTP
+loopback mail URL inside Docker refers to the container itself.
+
+### Offline directory snapshots
+
+For installations on a local directory, stop the foreground server and
+use a new destination for each backup and each restore.
+
+```sh
+sidebar backup --data "$HOME/sidebar-data" --to "$HOME/sidebar-snapshot"
+sidebar restore --from "$HOME/sidebar-snapshot" --data "$HOME/sidebar-recovered"
+```
+
+The commands refuse live exports, nested destinations, symlinks in the
+tree, damaged snapshots and an existing destination. The content checksum
+detects accidental damage. Secure and authenticate offsite copies separately.
+Never run a server inside a snapshot. The first start of this version
+binds the volume to the original signing secret and origin. Reuse both,
+including after restore. Do not run the old and restored copies at once.
+The earlier Compose tar procedure is for trusted, offline volume archives.
+Self-hosting controls the inbox and identity store. Mail and any inference
+provider you choose still receive the data required for their tasks.

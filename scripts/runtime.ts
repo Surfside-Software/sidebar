@@ -1,7 +1,11 @@
 import { Log, LogLevel, Miniflare, type MiniflareFetcherBinding } from "miniflare";
 import { readdir, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { workerRoutes } from "../src/hosting.ts";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
 
 type Settings = {
   origin: string;
@@ -18,7 +22,7 @@ type Settings = {
 
 /** Run the built Worker, with only the bindings appropriate for this installation. */
 export async function startRuntime(settings: Settings) {
-  const server = resolve("dist/ssr");
+  const server = join(root, "dist/ssr");
   const files = await readdir(server, { recursive: true });
 
   const modules = await Promise.all(
@@ -37,6 +41,8 @@ export async function startRuntime(settings: Settings) {
 
   const local = new Miniflare({
     host: "127.0.0.1",
+    enableDevRegistry: false,
+    cf: false,
     port: settings.port ?? 0,
     log: new Log(LogLevel.NONE),
     resourcePersistencePath: settings.directory,
@@ -69,7 +75,7 @@ export async function startRuntime(settings: Settings) {
           },
           exports: { Workspace: { type: "durable-object", storage: "sqlite" } },
           assets: {
-            directory: resolve("dist/client"),
+            directory: join(root, "dist/client"),
             hasUserWorker: true,
             runWorkerFirst: workerRoutes,
           },
@@ -83,14 +89,14 @@ export async function startRuntime(settings: Settings) {
     const identity = await local.getD1Database("IDENTITY", "sidebar");
     await identity.exec("CREATE TABLE IF NOT EXISTS schema_history (filename TEXT PRIMARY KEY)");
 
-    for (const path of (await readdir("migrations")).sort()) {
+    for (const path of (await readdir(join(root, "migrations"))).sort()) {
       if (!path.endsWith(".sql")) continue;
 
       if (
         await identity.prepare("SELECT 1 FROM schema_history WHERE filename=?").bind(path).first()
       )
         continue;
-      const sql = await readFile(join("migrations", path), "utf8");
+      const sql = await readFile(join(root, "migrations", path), "utf8");
       await identity.exec(sql);
       await identity.prepare("INSERT INTO schema_history VALUES (?)").bind(path).run();
     }

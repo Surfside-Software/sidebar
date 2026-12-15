@@ -1,0 +1,6 @@
+# Docker Compose v2.24.4+. Remove the build context when using a released image.
+services:
+  sidebar:
+    build: !reset null
+    image: ${SIDEBAR_IMAGE:?Set a versioned image or digest}
+    pull_policy: missing

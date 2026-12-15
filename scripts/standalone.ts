@@ -2,36 +2,10 @@ import { Option, Schema } from "effect";
 import { Response as LocalResponse } from "miniflare";
 import { once } from "node:events";
 import { pathToFileURL } from "node:url";
-import { Email, TestEmail } from "../src/directory.ts";
-import { Name } from "../src/inbox.ts";
+import { address, Config } from "./server-config.ts";
+import { openVolume } from "./storage.ts";
 import { gateway } from "./gateway.ts";
 import { startRuntime } from "./runtime.ts";
-
-const address = Email.check(Schema.makeFilter((value) => !Schema.is(TestEmail)(value)));
-
-const secureUrl = Schema.String.check(
-  Schema.makeFilter((value) => {
-    const url = URL.parse(value);
-
-    return (
-      !!url &&
-      !url.username &&
-      !url.password &&
-      !url.hash &&
-      (url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1"))
-    );
-  }),
-);
-
-const Config = Schema.Struct({
-  SIDEBAR_ORIGIN: secureUrl.check(Schema.makeFilter((value) => new URL(value).origin === value)),
-  SIDEBAR_SECRET: Schema.String.check(Schema.isMinLength(32)),
-  SIDEBAR_OWNER: address,
-  SIDEBAR_HANDLE: Name,
-  SIDEBAR_FROM: address,
-  SIDEBAR_MAIL_URL: secureUrl,
-  SIDEBAR_MAIL_TOKEN: Schema.String.check(Schema.isMinLength(1)),
-});
 
 const parseMail = Schema.decodeOption(
   Schema.fromJsonString(
@@ -49,7 +23,9 @@ export async function standalone(
   port: number,
   bind: string,
 ) {
-  const { local } = await startRuntime({
+  const release = await openVolume(directory, config.SIDEBAR_SECRET, config.SIDEBAR_ORIGIN);
+
+  const { local, identity } = await startRuntime({
     stage: "standalone",
     directory,
     origin: config.SIDEBAR_ORIGIN,
@@ -86,19 +62,25 @@ export async function standalone(
         return new LocalResponse(null, { status: sent ? 204 : 502 });
       },
     },
+  }).catch((error) => {
+    release();
+    throw error;
   });
 
   try {
-    const server = await gateway(local, config.SIDEBAR_ORIGIN, port, bind);
+    const server = await gateway(local, config.SIDEBAR_ORIGIN, port, bind, async () => {
+      await identity.prepare("SELECT 1").first();
+    });
 
     return async () => {
       const closed = once(server, "close");
       server.close();
+      server.closeAllConnections();
       await closed;
-      await local.dispose();
+      await local.dispose().finally(release);
     };
   } catch (error) {
-    await local.dispose();
+    await local.dispose().finally(release);
     throw error;
   }
 }
@@ -106,12 +88,15 @@ export async function standalone(
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   process.umask(0o077);
   const config = Schema.decodeUnknownOption(Config)(process.env);
+  const container = process.argv[2] === "--container";
+  const data = container ? "/data" : process.argv[2];
+  const port = container ? 8787 : Number(process.argv[3]);
 
-  if (Option.isNone(config)) {
+  if (Option.isNone(config) || !data || !Number.isInteger(port) || port < 1 || port > 65535) {
     console.error("Check the Sidebar origin, owner, handle, signing secret and email settings.");
     process.exitCode = 1;
   } else {
-    await standalone(config.value, "/data", 8787, "0.0.0.0")
+    await standalone(config.value, data, port, container ? "0.0.0.0" : "127.0.0.1")
       .then((stop) => {
         let stopping = false;
 

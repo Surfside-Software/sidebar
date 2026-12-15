@@ -19,3 +19,7 @@
 !src/**
 !migrations/
 !migrations/*.sql
+!cli/
+!cli/package.json
+!scripts/storage.ts
+!scripts/server-config.ts

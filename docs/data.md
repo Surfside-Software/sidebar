@@ -105,3 +105,12 @@ simulated events and synthetic client names. It creates fresh local client
 keys on startup. This assumes one trusted operating system user.
 Playwright uses another port and disposable databases. Only the
 development launcher supplies the demo keys and local mailbox together.
+
+## Standalone storage
+
+A process holds a SQLite write lock in server.lock while serving or
+exporting. installation.sha256 binds the volume to the signing key and
+origin on first launch. Keep the configuration secret separate from
+exports. Directory snapshots omit the lock file and have a content
+checksum. The Docker and Node runtimes use the same local migration
+history and store layout. See [recovery](deployment.md#offline-export-and-recovery).
