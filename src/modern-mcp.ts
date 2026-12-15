@@ -1,3 +1,4 @@
+import metadata from "../package.json" with { type: "json" };
 import { Option, Schema } from "effect";
 import {
   capabilitiesKey,
@@ -49,6 +50,7 @@ const cancel = Schema.Struct(unsubscribe);
 interface Route {
   readonly space: string;
   readonly clientId: string;
+  readonly owner: string;
   readonly origin: string;
   readonly secret: string;
   readonly urls: string;
@@ -70,7 +72,9 @@ const result = <A extends object>(id: RpcId, body: A) =>
     result: {
       ...complete,
       ...body,
-      _meta: { "io.modelcontextprotocol/serverInfo": { name: "sidebar", version: "0.1.0" } },
+      _meta: {
+        "io.modelcontextprotocol/serverInfo": { name: "sidebar", version: metadata.version },
+      },
     },
   });
 
@@ -243,7 +247,7 @@ export async function modern(request: Request, run: Run, route: Route) {
         return rpcError(id, -32026, "Unsupported", { feature: "deliveryMode", value: "webhook" });
 
       if (!urls.has(sub.delivery.url)) return rpcError(id, -32024, "Forbidden");
-      const key = subscriptionId(route.secret, route.space, route.clientId, sub.delivery.url);
+      const key = subscriptionId(route.secret, route, sub.delivery.url);
       const checked = await challenge(sub.delivery, key);
 
       if (checked === "invalid") return invalid();
@@ -256,12 +260,7 @@ export async function modern(request: Request, run: Run, route: Route) {
 
       if (Option.isNone(parsed)) return invalid();
 
-      const key = subscriptionId(
-        route.secret,
-        route.space,
-        route.clientId,
-        parsed.value.delivery.url,
-      );
+      const key = subscriptionId(route.secret, route, parsed.value.delivery.url);
 
       change = EventOperation.cases.Unsubscribe.make({ id: key });
     }

@@ -1,3 +1,4 @@
+import metadata from "../package.json" with { type: "json" };
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Effect, Option, Redacted, Schema } from "effect";
@@ -26,7 +27,7 @@ export const remote = (file: string, operation: Operation) =>
         return response.text();
       }
 
-      const client = new Client({ name: "sidebar-live", version: "0.1.0" });
+      const client = new Client({ name: "sidebar-live", version: metadata.version });
 
       const transport = new StreamableHTTPClientTransport(new URL(base + "/mcp"), {
         requestInit: { headers, redirect: "error" },

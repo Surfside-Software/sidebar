@@ -1,3 +1,4 @@
+import metadata from "../package.json" with { type: "json" };
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -29,7 +30,7 @@ export async function httpMcp(request: Request, run: Run, route: Parameters<type
   }
 
   const server = new Server(
-    { name: "sidebar", version: "0.1.0" },
+    { name: "sidebar", version: metadata.version },
     {
       capabilities: { tools: {} },
       instructions,

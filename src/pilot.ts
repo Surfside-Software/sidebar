@@ -183,6 +183,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
         origin,
         secret,
         space: membership.space,
+        owner: membership.address,
         clientId: grant.clientId,
         urls: env.SIDEBAR_WEBHOOK_URLS,
         event: async (operation) => {

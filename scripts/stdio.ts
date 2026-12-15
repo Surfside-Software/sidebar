@@ -1,3 +1,4 @@
+import metadata from "../package.json" with { type: "json" };
 import { Cause, Effect, Layer, Logger, Option, Schema } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { AgentError, AgentResult, Operation } from "../src/agents.ts";
@@ -58,7 +59,7 @@ export function stdio(dispatch: Dispatch, demo: boolean) {
 
   return McpServer.layerStdio({
     name: "sidebar",
-    version: "0.1.0",
+    version: metadata.version,
     registrations,
     instructions,
     protocols: [

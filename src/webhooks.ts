@@ -36,11 +36,18 @@ export function allowedEndpoints(setting: string, origin: string) {
   return endpoints;
 }
 
-export function subscriptionId(key: string, space: string, client: string, url: string) {
+/** An OAuth client registration may be shared by several people behind a gateway. */
+export function subscriptionId(
+  key: string,
+  principal: { readonly space: string; readonly owner: string; readonly clientId: string },
+  url: string,
+) {
+  const { space, owner, clientId } = principal;
+
   return (
     "sub_" +
     createHmac("sha256", key)
-      .update(JSON.stringify([space, client, questionEvent, url, {}]))
+      .update(JSON.stringify([space, owner, clientId, questionEvent, url, {}]))
       .digest("base64url")
   );
 }
