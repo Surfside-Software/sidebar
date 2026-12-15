@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { Schema } from "effect";
 import metadata from "../cli/package.json" with { type: "json" };
 
+const packageName = "@surfside-software/sidebar";
 const platforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64"] as const;
 
 const current = Schema.decodeUnknownSync(Schema.Literals(platforms))(
@@ -39,7 +40,7 @@ for (const target of all ? platforms : [current]) {
   if (!all) await copyFile(resolve("cli/dist", binary), file);
   await chmod(file, 0o755);
   const sha256 = await hash(file);
-  const name = "sidebar-run-" + target;
+  const name = packageName + "-" + target;
   const platform = join(modules, name);
   await mkdir(platform, { recursive: true });
   await copyFile(file, join(platform, binary));
@@ -56,7 +57,7 @@ for (const target of all ? platforms : [current]) {
   sums.push(sha256 + "  " + asset);
 }
 
-const launcher = join(modules, "sidebar-run");
+const launcher = join(modules, packageName);
 
 await mkdir(launcher, { recursive: true });
 
@@ -65,7 +66,7 @@ await copyFile("cli/npm/launcher.cjs", join(launcher, "launcher.cjs"));
 await chmod(join(launcher, "launcher.cjs"), 0o755);
 
 await json(launcher, {
-  name: "sidebar-run",
+  name: packageName,
   version: metadata.version,
   license: "UNLICENSED",
   bin: { sidebar: "launcher.cjs" },

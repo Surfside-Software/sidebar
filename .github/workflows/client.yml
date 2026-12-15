@@ -78,7 +78,7 @@ jobs:
           cp native/sidebar-* "release/v$version/"
           pnpm package:client --assemble
           diff <(sort native/*.sha256) <(sort "release/v$version/SHA256SUMS")
-          for folder in release/v*/npm/*; do
+          for folder in "./release/v$version/npm/@surfside-software/"*; do
             npm pack "$folder" --ignore-scripts --pack-destination release
           done
           sha256sum release/*.tgz > release/packages.sha256

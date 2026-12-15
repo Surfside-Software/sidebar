@@ -77,8 +77,13 @@ tarballs. Choosing the draft option on main additionally requests the
 release environment and creates a GitHub draft. Do not approve, publish
 packages, expose a draft or release anything without authorization.
 Recheck namespace ownership, licensing, platform signing and the version
-before release. If approved, publish all five platform packages before
-the launcher. Verify the release digests over a trusted channel.
+before release. The launcher `@surfside-software/sidebar` pins five optional
+packages named `@surfside-software/sidebar-<os>-<cpu>` to its exact version.
+Separate packages let the package manager select one binary without an
+install script or a second download from GitHub. If approved for a public
+release, publish the five platform packages first and the launcher last,
+using `--access public` for each. Verify the release digests over a trusted
+channel.
 
 ## Optional end-to-end checks
 
