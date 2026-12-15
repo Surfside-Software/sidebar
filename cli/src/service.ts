@@ -2,7 +2,8 @@ import { Effect, Schema } from "effect";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
+import { executable } from "./harness.ts";
 import { ClientFailure, invalid, unavailable } from "./failure.ts";
 import { install } from "./install.ts";
 import { describeProfile, type Selection } from "./profiles.ts";
@@ -26,6 +27,7 @@ const unit = (value: string) =>
 interface Definition {
   readonly file: string;
   readonly contents: string;
+  readonly check: string[];
   readonly start: readonly string[][];
   readonly stop: readonly string[][];
 }
@@ -35,6 +37,7 @@ export function serviceDefinition(
   profile: Selection,
   platform: NodeJS.Platform,
   uid: number,
+  sid?: string,
 ): Definition | ClientFailure {
   const { name, home, bin } = profile;
 
@@ -47,6 +50,7 @@ export function serviceDefinition(
 
     return {
       file: join(home, ".config", "systemd", "user", id),
+      check: ["systemctl", "--user", "is-enabled", "--quiet", id],
       contents: [
         "[Unit]",
         "Description=Sidebar companion",
@@ -84,12 +88,16 @@ export function serviceDefinition(
         "</array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>",
         "<key>ThrottleInterval</key><integer>15</integer></dict></plist>",
       ].join("\n"),
+      check: ["launchctl", "print", domain + "/" + label],
       start: [["launchctl", "bootstrap", domain, file]],
       stop: [["launchctl", "bootout", domain, file]],
     };
   }
 
   if (platform === "win32") {
+    if (!sid || !/^S-1-\d+(?:-\d+)+$/.test(sid))
+      return unavailable("Could not identify the signed-in Task Scheduler user.");
+    const user = "<UserId>" + sid + "</UserId>";
     const file = join(profile.directory, "task.xml");
     const task = label + "." + createHash("sha256").update(home).digest("hex").slice(0, 12);
 
@@ -98,8 +106,10 @@ export function serviceDefinition(
       contents: [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-        "<Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>",
-        '<Principals><Principal id="User"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>',
+        "<Triggers><LogonTrigger><Enabled>true</Enabled>" + user + "</LogonTrigger></Triggers>",
+        '<Principals><Principal id="User">' +
+          user +
+          "<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>",
         "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><RestartOnFailure><Interval>PT1M</Interval><Count>100</Count></RestartOnFailure></Settings>",
         '<Actions Context="User"><Exec><Command>' +
           xml(bin) +
@@ -107,6 +117,7 @@ export function serviceDefinition(
           name +
           "</Arguments></Exec></Actions></Task>",
       ].join("\n"),
+      check: ["schtasks.exe", "/Query", "/TN", task],
       start: [
         ["schtasks.exe", "/Create", "/TN", task, "/XML", file],
         ["schtasks.exe", "/Run", "/TN", task],
@@ -124,8 +135,33 @@ export function serviceDefinition(
   });
 }
 
+/** Scope both the trigger and the task principal to the signed-in Windows account. */
+function currentSid() {
+  const root = process.env.SystemRoot;
+
+  if (!root || !isAbsolute(root)) return;
+
+  const result = Bun.spawnSync(
+    [join(root, "System32", "whoami.exe"), "/user", "/fo", "csv", "/nh"],
+    {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 5000,
+    },
+  );
+
+  if (result.exitCode === 0)
+    return new TextDecoder().decode(result.stdout).match(/"(S-1-\d+(?:-\d+)+)"\s*$/)?.[1];
+}
+
 async function control(command: string[]) {
-  const child = Bun.spawn(command, {
+  const [tool, ...args] = command;
+  const program = tool && executable(tool);
+
+  if (!program) throw unavailable("Missing service manager.");
+
+  const child = Bun.spawn([program.binary, ...args], {
     stdin: "ignore",
     stdout: "ignore",
     stderr: "ignore",
@@ -141,7 +177,23 @@ export const service = (profile: Selection, action: string) =>
   Effect.gen(function* () {
     if (!Schema.is(ServiceAction)(action))
       return yield* invalid("Choose service install, remove or status.");
-    const definition = serviceDefinition(profile, process.platform, process.getuid?.() ?? 0);
+    const windows = process.platform === "win32";
+    const absent = { registered: false, managed: false };
+
+    if (windows && action !== "install" && !existsSync(join(profile.directory, "task.xml")))
+      return absent;
+
+    const definition = serviceDefinition(
+      profile,
+      process.platform,
+      process.platform === "darwin" ? (process.getuid?.() ?? 0) : 0,
+      windows
+        ? yield* Effect.try({
+            try: currentSid,
+            catch: () => unavailable("Could not identify the Task Scheduler user."),
+          })
+        : undefined,
+    );
 
     if (definition instanceof ClientFailure) return yield* definition;
     const { file, contents, start, stop } = definition;
@@ -157,7 +209,12 @@ export const service = (profile: Selection, action: string) =>
         catch: failure,
       }));
 
-    if (action === "status") return { registered: owned };
+    const registered =
+      owned &&
+      action !== "remove" &&
+      (yield* Effect.tryPromise({ try: () => control(definition.check), catch: failure }));
+
+    if (action === "status") return { registered, managed: owned };
 
     if (exists && !owned)
       return yield* new ClientFailure({
@@ -173,10 +230,11 @@ export const service = (profile: Selection, action: string) =>
     return yield* Effect.tryPromise({
       try: async () => {
         if (action === "install") {
-          if (exists) return { registered: true };
+          if (registered) return { registered, managed: true };
           await mkdir(profile.directory, { recursive: true, mode: 0o700 });
           await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-          await writeFile(file, contents, { flag: "wx", mode: 0o600 });
+
+          if (!exists) await writeFile(file, contents, { flag: "wx", mode: 0o600 });
           let created = false;
 
           try {
@@ -189,11 +247,11 @@ export const service = (profile: Selection, action: string) =>
               for (const command of stop) await control(command).catch(() => false);
             }
 
-            await rm(file, { force: true });
+            if (!exists) await rm(file, { force: true });
             throw error;
           }
 
-          return { registered: true };
+          return { registered: true, managed: true };
         }
 
         if (exists) {
@@ -206,7 +264,7 @@ export const service = (profile: Selection, action: string) =>
           if (process.platform === "linux") await control(["systemctl", "--user", "daemon-reload"]);
         }
 
-        return { registered: false };
+        return absent;
       },
       catch: failure,
     });

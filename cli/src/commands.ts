@@ -274,7 +274,11 @@ const login = Command.make("service", { action: Argument.String("action") }, ({ 
     const { profile, json } = yield* options;
     const result = yield* service(profile, action);
     yield* report(json, result, (value) =>
-      value.registered ? "Login service registered." : "Login service absent.",
+      value.registered
+        ? "Login service registered."
+        : value.managed
+          ? "Login definition exists but is not registered. Run service install to repair it."
+          : "Login service absent.",
     );
   }),
 ).pipe(Command.withDescription("Install, remove or check status of this profile’s login service."));

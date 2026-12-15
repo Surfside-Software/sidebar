@@ -80,9 +80,12 @@ test("login definitions are profile-specific and contain no model or OAuth setti
   if (profile instanceof ClientFailure) throw profile;
 
   for (const platform of ["linux", "darwin", "win32"] as const) {
-    const value = serviceDefinition(profile, platform, 1000);
+    const value = serviceDefinition(profile, platform, 1000, "S-1-5-21-1-2-3-1000");
 
     if (value instanceof ClientFailure) throw value;
+
+    if (platform === "win32")
+      expect(value.contents.match(/<UserId>S-1-5-21-1-2-3-1000<\/UserId>/g)).toHaveLength(2);
     expect(value.contents).toContain("daemon");
     expect(value.contents).toContain("--profile");
     expect(value.contents).toContain("lab");
@@ -112,7 +115,15 @@ test.skipIf(process.platform !== "linux")(
         await writeFile(join(home, host), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
       }
 
-      await writeFile(join(home, "systemctl"), '#!/bin/sh\necho "$@" >> "$HOME/actions"\n', {
+      const manager = [
+        "#!/bin/sh",
+        'echo "$@" >> "$HOME/actions"',
+        'if [ "$2" = is-enabled ]; then test -f "$HOME/registered"; exit $?; fi',
+        'if [ "$2" = enable ]; then : > "$HOME/registered"; fi',
+        "",
+      ].join("\n");
+
+      await writeFile(join(home, "systemctl"), manager, {
         mode: 0o700,
       });
       expect(run("codex").out).not.toContain("UserPromptSubmit");
@@ -127,6 +138,10 @@ test.skipIf(process.platform !== "linux")(
         expect(run(host, "--no-notices").out).not.toContain("UserPromptSubmit");
       }
 
+      expect(run("service", "install").code).toBe(0);
+      expect(run("service", "status", "--json").out).toContain('"registered":true');
+      await rm(join(home, "registered"));
+      expect(run("service", "status", "--json").out).toContain('"registered":false');
       expect(run("service", "install").code).toBe(0);
       expect(run("service", "status", "--json").out).toContain('"registered":true');
       expect(run("uninstall", "--all").code).toBe(0);
