@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 import { Schema } from "effect";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -175,6 +175,12 @@ test("an independent installation restores membership, a paired client, evidence
     await page.goto("about:blank");
     expect(archive("backup", "--data", volume, "--to", backup)).toBe(1);
     await stop();
+    const other = join(temp, "private-file");
+    const hardlink = join(volume, "linked");
+    await writeFile(other, "synthetic");
+    await link(other, hardlink);
+    expect(archive("backup", "--data", volume, "--to", backup)).toBe(1);
+    await rm(hardlink);
     expect(archive("backup", "--data", volume, "--to", backup)).toBe(0);
     expect(archive("restore", "--data", volume, "--from", backup)).toBe(1);
     stop = await standalone(config, volume, port, "127.0.0.1");
@@ -201,6 +207,10 @@ test("an independent installation restores membership, a paired client, evidence
           .join("\n"),
         { mode: 0o600 },
       );
+
+      expect(
+        archive("serve", "--config", settings, "--data", temp, "--runtime", resolve(".")),
+      ).toBe(1);
 
       const runtime = spawn(
         bin,

@@ -70,7 +70,7 @@ async function copyTree(
     if (entry.isDirectory()) {
       await mkdir(target, { mode: 0o700 });
       await copyTree(source, target, name, hash);
-    } else if (entry.isFile()) {
+    } else if (entry.isFile() && (await lstat(source)).nlink === 1) {
       await copyFile(source, target);
       await chmod(target, 0o600);
 

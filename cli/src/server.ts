@@ -1,10 +1,11 @@
 import { Effect, Schema } from "effect";
-import { lstat, mkdir, readFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { parseEnv } from "node:util";
 import { Config } from "../../scripts/server-config.ts";
 import packageJson from "../package.json" with { type: "json" };
 import { ClientFailure, invalid, unavailable } from "./failure.ts";
+import { dockerSocket } from "./docker.ts";
 import { executable } from "./harness.ts";
 
 interface ServerOptions {
@@ -47,6 +48,7 @@ export const serve = ({ config, data, runtime, image, port }: ServerOptions) =>
 
       if (
         !file.isFile() ||
+        file.nlink !== 1 ||
         file.size > 65536 ||
         (process.platform !== "win32" && file.mode & 0o077)
       )
@@ -65,18 +67,31 @@ export const serve = ({ config, data, runtime, image, port }: ServerOptions) =>
       await mkdir(data, { recursive: true, mode: 0o700 });
 
       if (!(await lstat(data)).isDirectory()) throw invalid("Use a dedicated data directory.");
+      const volume = await realpath(data);
+
+      for (const path of [config, runtime].filter(Boolean)) {
+        const diff = relative(volume, await realpath(path));
+
+        if (!isAbsolute(diff) && diff !== ".." && !diff.startsWith(".." + sep))
+          throw invalid("Keep the server configuration and runtime outside the data directory.");
+      }
+
       const args: string[] = [program.binary];
 
       if (runtime) {
         parseVersion(await readFile(join(runtime, "package.json"), "utf8"));
-        args.push(join(runtime, "scripts", "standalone.ts"), data, String(port));
+        args.push(join(runtime, "scripts", "standalone.ts"), volume, String(port));
       } else {
         const tag = image || "ghcr.io/surfside-software/sidebar:" + packageJson.version;
 
-        if (!Schema.is(Image)(tag) || tag.endsWith(":latest") || /[,"\r\n]/.test(data))
+        if (!Schema.is(Image)(tag) || tag.endsWith(":latest") || /[,"\r\n]/.test(volume))
           throw invalid("Use a versioned image or digest and an ordinary directory name.");
         args.push(
+          "--host",
+          dockerSocket(),
           "run",
+          "--pull=never",
+          "--log-driver=none",
           "--rm",
           "--init",
           "--read-only",
@@ -86,7 +101,7 @@ export const serve = ({ config, data, runtime, image, port }: ServerOptions) =>
           "--publish",
           "127.0.0.1:" + port + ":8787",
           "--mount",
-          "type=bind,src=" + data + ",dst=/data",
+          "type=bind,src=" + volume + ",dst=/data",
         );
 
         if (process.platform === "linux" && process.getuid?.())
@@ -97,14 +112,14 @@ export const serve = ({ config, data, runtime, image, port }: ServerOptions) =>
       }
 
       const child = Bun.spawn(args, {
-        cwd: runtime || data,
+        cwd: runtime || volume,
         env: {
           ...configValues,
           NODE_ENV: "production",
           PATH: process.env.PATH,
           SystemRoot: process.env.SystemRoot,
           ...(runtime
-            ? { HOME: data, USERPROFILE: data }
+            ? { HOME: volume, USERPROFILE: volume }
             : {
                 HOME: process.env.HOME,
                 USERPROFILE: process.env.USERPROFILE,
@@ -129,7 +144,7 @@ export const serve = ({ config, data, runtime, image, port }: ServerOptions) =>
 
         if ((await child.exited) !== 0 && !signal.aborted)
           throw unavailable(
-            "Server stopped. Check the runtime, volume lock and installation configuration.",
+            "Server stopped. Check the local image or runtime, volume lock and configuration.",
           );
       } finally {
         process.off("SIGINT", stop);

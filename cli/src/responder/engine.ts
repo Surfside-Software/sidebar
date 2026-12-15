@@ -1,7 +1,7 @@
 import { Schema } from "effect";
-import { existsSync } from "node:fs";
+import { dockerSocket } from "../docker.ts";
 import { mkdtemp, rm } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { executable } from "../harness.ts";
 import { failed, refused, Stopped } from "./draft.ts";
@@ -47,16 +47,6 @@ const initialized = Schema.is(
 const session = Schema.decodeUnknownSync(
   Schema.Struct({ sessionId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)) }),
 );
-
-const dockerSocket = () => {
-  if (process.platform === "win32") return "npipe:////./pipe/docker_engine";
-  const desktop = join(homedir(), ".docker", "run", "docker.sock");
-
-  return (
-    "unix://" +
-    (process.platform === "darwin" && existsSync(desktop) ? desktop : "/var/run/docker.sock")
-  );
-};
 
 /** Only a pinned, local, offline image can run a general-purpose harness. Never mount a project or home. */
 function launch(host: Host, dir: string) {
