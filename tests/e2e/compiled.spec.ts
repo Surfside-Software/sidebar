@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { Schema } from "effect";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
+import { responder } from "./companion.ts";
 import { binary, installation } from "./installation.ts";
 
 test("the standalone terminal inspector opens on demand, refreshes and releases the terminal", async ({
@@ -14,7 +16,10 @@ test("the standalone terminal inspector opens on demand, refreshes and releases 
   const pilot = await installation(browser);
 
   try {
-    const actor = await pilot.pair("avery", "desk");
+    const owner = await pilot.pair("avery", "sender");
+    await owner.invite("sam");
+    const actor = await pilot.pair("sam", "desk");
+    const host = await responder(pilot, actor, "@sam/desk", 11434);
 
     const terminal = spawn(
       "/usr/bin/script",
@@ -40,12 +45,18 @@ test("the standalone terminal inspector opens on demand, refreshes and releases 
     const done = once(terminal, "close");
 
     try {
-      await expect.poll(() => frame.includes("@avery/desk")).toBe(true);
+      await expect.poll(() => frame.includes("@sam/desk")).toBe(true);
       expect(frame.includes("Esc quit")).toBe(true);
-      await actor.call("profile", { notices: false, requestId: "refresh" });
+
+      const policy = Schema.decodeUnknownSync(
+        Schema.String.check(Schema.isPattern(/^[0-9a-f]{12}$/)),
+      )((await host.enable()).policy);
+
+      expect(frame.includes(policy)).toBe(false);
       frame = "";
       terminal.stdin.write("r");
-      await expect.poll(() => frame.includes("off")).toBe(true);
+      // Incremental redraws may skip unchanged characters. This line is entirely new.
+      await expect.poll(() => frame.includes(policy)).toBe(true);
       terminal.stdin.write("\x1b");
       await expect.poll(() => terminal.exitCode).toBe(0);
       await done;
