@@ -79,3 +79,70 @@ packages, expose a draft or release anything without authorization.
 Recheck namespace ownership, licensing, platform signing and the version
 before release. If approved, publish all five platform packages before
 the launcher. Verify the release digests over a trusted channel.
+
+## Optional end-to-end checks
+
+Run `pnpm verify` first. The default tests build the UI, Worker and client
+and use disposable loopback installations. They cover the built-in ACP
+peer, signed callbacks, cancellation, recovery and competing agents using
+a deterministic model. These additional checks require local dependencies.
+They are opt-in to avoid touching a personal model endpoint or Docker engine.
+
+Use a local Linux Docker engine for the adapter and Compose tests.
+Build the two images from the repository root. Allow several GB
+for public adapter packages. At run time the harness containers have
+no network, existing sessions or mounted working tree.
+
+```sh
+docker build -t sidebar:trial .
+docker build -t sidebar-runner:trial cli/runner
+bash scripts/test-image.sh sidebar:trial
+export SIDEBAR_TEST_RUNNER="$(docker image inspect --format '{{.ID}}' sidebar-runner:trial)"
+export SIDEBAR_TEST_IMAGE=sidebar:trial
+pnpm exec playwright test tests/e2e/adapters.spec.ts tests/e2e/compose.spec.ts
+```
+
+The Compose check upgrades the test image to itself unless given a prior
+release. To rehearse the original private pilot, build that tracked source
+and provide its Compose file. The test creates a separate project for the clean restore and removes
+only these disposable projects and their volumes.
+
+```sh
+mkdir -p .local
+git archive 6063b6737 -- Dockerfile .dockerignore package.json pnpm-lock.yaml \
+  pnpm-workspace.yaml vite.config.ts tsconfig.json index.html public tools/lint.ts \
+  scripts/build-web.ts scripts/runtime.ts scripts/standalone.ts scripts/gateway.ts \
+  src migrations | docker build -t sidebar:pilot -
+git show 6063b6737:compose.yaml > .local/pilot-compose.yaml
+SIDEBAR_PILOT_IMAGE=sidebar:pilot \
+SIDEBAR_PILOT_COMPOSE="$PWD/.local/pilot-compose.yaml" \
+SIDEBAR_TEST_IMAGE=sidebar:trial \
+pnpm exec playwright test tests/e2e/compose.spec.ts
+```
+
+For a real model, start your own trusted, credential-free, loopback-only
+test server with the alias `sidebar-local` and the matching
+[model interface](wake.md#choose-a-responder). Each run submits one
+synthetic question and one synthetic excerpt. It can consume model budget.
+Use an isolated, no-charge server. The test checks the answer and exact
+excerpt, private visibility, replay suppression and human approval. It
+reports failures without logging model output.
+
+```sh
+SIDEBAR_TEST_MODEL_PORT=11434 pnpm exec playwright test tests/e2e/model.spec.ts
+SIDEBAR_TEST_ADAPTER=t3 SIDEBAR_TEST_MODEL_PORT=11434 \
+pnpm exec playwright test tests/e2e/model.spec.ts
+```
+
+Other adapter values are `codex-acp`, `claude-agent-acp` and `opencode`.
+Keep `SIDEBAR_TEST_RUNNER` set for these and for T3. Leave it unset for
+the built-in peer if you run it alone. To measure 30 new processes against a paired server
+without contention from other tests, use
+
+```sh
+SIDEBAR_BENCH_HOOK=1 pnpm exec playwright test tests/e2e/compiled.spec.ts -g 'paired compiled hook'
+```
+
+With all the test variables set, `pnpm verify` also exercises these
+checks. The optional model test uses one adapter per invocation. Stop
+the test model when finished. Production and staging are never targets.
