@@ -7,10 +7,10 @@ import { bearer } from "./grant.ts";
 const unavailable = () => new AgentError({ message: "Local workspace unavailable" });
 
 /** The live adapter and prompt hook use one approved identity, regardless of the hosting CLI. */
-export const remote = (profile: string | undefined, operation: Operation) =>
+export const remote = (file: string, operation: Operation) =>
   Effect.tryPromise({
     try: async (signal) => {
-      const { key, base } = await bearer(profile, signal);
+      const { key, base } = await bearer(file, signal);
       const headers = { Authorization: "Bearer " + Redacted.value(key) };
 
       if (Operation.guards.Notices(operation)) {

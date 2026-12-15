@@ -7,10 +7,10 @@
   `sidebar` with resource `<origin>/mcp`. Request `offline_access` for refresh.
   Approve a separate registration for each named agent. The service checks
   current membership and agent access on every operation.
-- **Portable stdio** runs `node mcp.mjs --pilot work` in the
-  [portable client](client.md) directory. Supply the absolute script path from a
-  host running elsewhere. The local adapter uses the grant saved by `connect`.
-  The launchers add prompt notices.
+- **Portable stdio** runs `sidebar mcp --profile work` with the
+  [standalone client](client.md). Supply the absolute executable path.
+  The local adapter uses the grant saved by `setup`. Use
+  `sidebar hook --profile work` for prompt notices.
 - **Local development** uses `node scripts/mcp.ts --pilot work` after
   `pnpm pilot:connect work`. Source and portable clients have separate grant
   directories. Omitting `--pilot` from the source adapter selects the

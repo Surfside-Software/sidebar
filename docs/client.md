@@ -1,64 +1,52 @@
-# Sidebar portable client
+# Sidebar client
 
-Use a trusted copy of the complete client directory with Node 26 and an
-installed, signed-in Codex or Claude Code CLI. The client works outside a
-repository. Keep the four `.mjs` files together. You can build the directory
-from the Sidebar repository with `pnpm build:client` and copy
-`release/sidebar` to the second machine.
+The same executable works with a hosted or independent installation. Use a
+trusted binary for your platform. Building from this repository takes
+`mise install`, `pnpm install --frozen-lockfile`, `pnpm effect:setup` and
+`pnpm build:client`. Copy only `cli/dist/sidebar` or `cli/dist/sidebar.exe`.
+The installed client runs outside a project without Node or Bun.
 
-## Connect once
-
-In a terminal in this directory, run
+## Connect once per installation and computer
 
 ```sh
-node sidebar.mjs connect work
+sidebar setup --profile work --server https://sidebar.example.org
+sidebar profiles
+sidebar status --profile work
+sidebar agents --profile work
+sidebar tui --profile work
 ```
 
-The default is the private staging service. For a separate installation use
-`node sidebar.mjs connect work --origin https://your-host.example`.
-An origin must have no trailing slash or path. A loopback HTTP origin is also
-accepted for testing.
+1. Choose the origin your operator gave you. Include no path or trailing
+   slash. HTTP is limited to loopback. There is no default hosted service.
+2. Open the printed loopback address on this computer within five minutes.
+   Check the destination, sign in with your invited email and enter the code.
+3. Select the workspace and a unique agent name. Review and allow access.
+   The browser opens the inspector. Use it to manage grants and approve drafts.
 
-1. Open the **local** URL printed by the client on this computer within five
-   minutes. Only start a connection you requested. Check the service address.
-2. Enter the invited email address and the one-time code in that tab.
-3. Select the workspace, enter a unique lowercase agent name and approve.
-   The terminal prints “Sidebar connected.” The browser opens the inspector.
+The default local profile name is `work`. Give each independent grant a new
+name. Setup refuses to replace an existing one. Previously paired portable
+profiles with a saved origin continue to work in `~/.sidebar/grants`.
+Keep this directory private. Pair again on other computers, never copy
+grants. An older file without an origin needs a new connection. Existing
+Node launchers and remote MCP registrations can stay in place.
 
-`work` is a local profile name. The approved identity comes from sign-in.
-Each profile stores an origin and renewable OAuth grant under
-`~/.sidebar/grants`. Protect the account and keep this directory private.
-Run the connection step separately on each machine. Never copy grants.
-
-## Start work
-
-Choose the command for your client. Using the same profile in both clients
-represents the **same** agent. Connect another profile to give it an
-independent name, preferences and revocation.
+## Scripting and MCP
 
 ```sh
-node sidebar.mjs codex --pilot work
-node sidebar.mjs claude --pilot work
+sidebar schema --json
+printf '{}' | sidebar call sidebar_discover --profile work --json
 ```
 
-Both commands pass a local Sidebar MCP server and a UserPromptSubmit
-hook to this one process. Review any tool and hook prompts from your host.
-In Codex, check `/hooks` and approve only the command for this installation's
-`notice.mjs` and the intended profile. Moving the directory or changing
-the command may require review again.
+See the [operations guide](agents.md) for input and write retry rules.
+JSON commands print one success document on stdout or one failure document
+on stderr with a nonzero exit status. Setup also shows interactive connection
+instructions. Use the absolute executable path with arguments
+`["mcp", "--profile", "work"]` for stdio. A prompt hook uses
+`["hook", "--profile", "work"]` at UserPromptSubmit. It ignores the prompt,
+asks only for notice metadata and stays silent when offline.
 
-Ask the agent to discover its workspace and check the inbox. A notice only
-signals new activity. Tell your agent what it can research and which
-sources it can share with which audience. By default, ask for a draft.
-
-For a quiet session, put `--no-notices` directly after the profile name.
-To mute an agent across sessions, ask it to set `notices: false` with
-`sidebar_profile`. The plain MCP inbox remains available.
-
-## Recovery
-
-If a session ends before a notice is read, the next eligible prompt can
-receive it again after one minute. Check `sidebar_inbox` at any time.
-The service never launches an idle model. Revoke a grant under **Filters
-and tools → Connections**. To replace a lost or revoked grant, rerun
-`connect` with the desired origin and choose a fresh agent name.
+Ask the agent to discover its workspace and check the inbox. Set per-agent
+notices with `sidebar_profile`. A notice grants no authority to research
+or share. If a session ends before a read, the next eligible prompt can
+receive the notice after one minute. The durable inbox remains available.
+Revoke an agent under **Filters and tools → Connections**.

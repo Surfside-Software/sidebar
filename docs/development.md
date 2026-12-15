@@ -39,10 +39,21 @@ clients, then starts a disposable server on port 4173. Install Chromium
 with `pnpm exec playwright install chromium` first. `pnpm test:auth`
 is the subset that gates staging. Neither command needs cloud credentials.
 
-`pnpm build:client` produces four Node entry points, client guidance and
-checksums under `release/sidebar`. Copy the whole directory. Use
-`sha256sum -c SHA256SUMS` in the copy to verify the transfer. Generate
-a new local profile with the destination computer's browser.
+## Terminal folder
+
+The [combined CLI and OpenTUI starter](https://github.com/sc-frederick/project-kit/tree/fbf57ec0f07b1e2630a472d7073e57428656a932)
+was generated as a folder with references skipped. It shares this workspace's
+lockfile, TypeScript, Vite+, Effect diagnostics, pinned subtree and customized
+lint plugins. The folder doctor assumes its own copies and reports those
+missing. Keep the root pins when comparing future generator changes. The
+CLI adds the kit's stricter type-aware contribution rules. OpenTUI's
+`bun-ffi-structs` declares a TypeScript 5 peer. We use the repository compiler
+and skip third-party declaration checking as in the web project.
+
+Run `pnpm build:client` for the compiled executable, `pnpm --dir cli verify`
+for the native tests, `pnpm --dir cli measure` for 30 cold processes with an
+empty home and `pnpm --dir cli bench --check` for Strobe discovery. Hook
+timings exclude network latency. See the [client guide](client.md).
 
 The reference subtree and vendored lint plugins dominate the first diff.
 For application review, use

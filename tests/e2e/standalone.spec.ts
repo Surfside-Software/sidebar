@@ -31,7 +31,7 @@ test("an independent installation restores membership, a paired client, evidence
   const volume = join(temp, "original");
   const backup = join(temp, "archive");
   const restored = join(temp, "restored");
-  const bin = resolve("release/sidebar");
+  const bin = resolve("cli/dist", process.platform === "win32" ? "sidebar.exe" : "sidebar");
   const env = { ...process.env, HOME: temp, USERPROFILE: temp };
   const key = crypto.randomUUID();
   const owner = "pilot@example.invalid";
@@ -84,15 +84,11 @@ test("an independent installation restores membership, a paired client, evidence
     expect((await page.request.get(origin + "/api/workspace")).status()).toBe(404);
     expect((await page.request.get(origin + "/pilot/workspace")).status()).toBe(401);
 
-    const pair = spawn(
-      process.execPath,
-      [join(bin, "sidebar.mjs"), "connect", "review", "--origin", origin],
-      {
-        cwd: temp,
-        env,
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    );
+    const pair = spawn(bin, ["setup", "--profile", "review", "--server", origin], {
+      cwd: temp,
+      env,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
 
     const done = once(pair, "exit");
 
@@ -122,8 +118,8 @@ test("an independent installation restores membership, a paired client, evidence
 
     await client.connect(
       new StdioClientTransport({
-        command: process.execPath,
-        args: [join(bin, "mcp.mjs"), "Codex", "--pilot", "review"],
+        command: bin,
+        args: ["mcp", "--profile", "review"],
         cwd: temp,
         env: { HOME: temp, USERPROFILE: temp },
         stderr: "ignore",

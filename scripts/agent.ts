@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { portable, profileFile } from "./grant.ts";
+import { developmentGrant } from "./development.ts";
 import { spawn } from "node:child_process";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,8 +7,7 @@ import { fileURLToPath } from "node:url";
 // Keep both the MCP server and the prompt hook scoped to this client invocation.
 const host = process.argv[2];
 
-const script = (name: string) =>
-  fileURLToPath(new URL("./" + name + (portable ? ".mjs" : ".ts"), import.meta.url));
+const script = (name: string) => fileURLToPath(new URL("./" + name + ".ts", import.meta.url));
 
 const mcp = script("mcp");
 const hook = script("notice");
@@ -70,7 +69,7 @@ if (host === "connect") {
   process.exitCode = await run(process.execPath, [script("pair"), ...process.argv.slice(3)]);
 } else if (host !== "codex" && host !== "claude") {
   console.log(
-    "node sidebar.mjs connect NAME [--origin https://host]\nnode sidebar.mjs codex|claude --pilot NAME [--no-notices] [client options]",
+    "node scripts/agent.ts connect NAME [--origin https://host]\nnode scripts/agent.ts codex|claude --pilot NAME [--no-notices] [client options]",
   );
   process.exitCode = host === "--help" ? 0 : 1;
 } else {
@@ -78,17 +77,12 @@ if (host === "connect") {
   const pilot = process.argv[3] === "--pilot";
   const name = process.argv[4] ?? "";
 
-  if (portable && !pilot) {
-    console.error("Use --pilot followed by your profile name.");
-    process.exit(1);
-  }
-
   if (pilot && !/^[a-zA-Z0-9_-]{1,48}$/.test(name)) {
     console.error("Supply a short profile name after --pilot.");
     process.exit(1);
   }
 
-  if (pilot && !existsSync(profileFile(name))) {
+  if (pilot && !existsSync(developmentGrant(name))) {
     const status = await run(process.execPath, [script("pair"), name]);
 
     if (status !== 0) process.exit(status);

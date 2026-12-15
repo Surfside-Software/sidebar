@@ -1,3 +1,4 @@
+import { developmentGrant } from "./development.ts";
 import { readFile } from "node:fs/promises";
 import { Effect, Option, Redacted, Schema } from "effect";
 import { AgentError, LocalKeys, type Operation, Reason } from "../src/agents.ts";
@@ -28,7 +29,7 @@ export const request = Effect.fnUntraced(function* (name: LocalClient, operation
       catch: unavailable,
     });
 
-    return yield* remote(process.argv[index + 1], operation);
+    return yield* remote(developmentGrant(process.argv[index + 1]), operation);
   }
 
   const keys = yield* Effect.tryPromise({

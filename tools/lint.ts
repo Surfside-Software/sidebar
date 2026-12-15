@@ -37,6 +37,8 @@ export function lintSettings(pluginDirectory = "tools/oxlint/anti-slop") {
     options: { typeAware: true, typeCheck: true },
     ignorePatterns: [
       "repos/**",
+      "cli/dist/**",
+      ".local/**",
       "tools/oxlint/**",
       "node_modules/**",
       "build/**",
@@ -68,6 +70,8 @@ export function lintSettings(pluginDirectory = "tools/oxlint/anti-slop") {
 /** Keep vendored references and generated outputs outside formatting. */
 export const formatIgnores = [
   "docs/PRD.md",
+  "cli/dist/**",
+  ".local/**",
   "repos/**",
   "tools/oxlint/**",
   "node_modules/**",
