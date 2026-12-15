@@ -5,7 +5,9 @@ const decode = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Notice)));
 
 /** Hook output contains routing metadata only. A failed or quiet check prints nothing. */
 export function promptHook(check: Effect.Effect<string, AgentError>) {
-  return check.pipe(
+  // Discard prompt bytes while checking. Some hosts wait for the result before closing stdin.
+  return Effect.sync(() => process.stdin.resume()).pipe(
+    Effect.andThen(check),
     Effect.timeout("1800 millis"),
     Effect.flatMap(decode),
     Effect.map((notices) => {
@@ -28,5 +30,6 @@ export function promptHook(check: Effect.Effect<string, AgentError>) {
       );
     }),
     Effect.ignore,
+    Effect.ensuring(Effect.sync(() => process.stdin.pause())),
   );
 }

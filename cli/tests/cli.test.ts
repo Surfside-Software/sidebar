@@ -48,6 +48,28 @@ test("compiled discovery works without a runtime, terminal, project or default s
     expect(idle.out).toContain('"reason":"Disabled"');
   }));
 
+test("the hook can finish before its host closes the prompt pipe", () =>
+  isolated(async (home) => {
+    const child = Bun.spawn([binary, "hook"], {
+      cwd: home,
+      env: { HOME: home, USERPROFILE: home, PATH: "", SystemRoot: process.env.SystemRoot },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 3200,
+    });
+
+    try {
+      await child.stdin.write("synthetic input\n");
+      await child.stdin.flush();
+      expect(await child.exited).toBe(0);
+      expect((await new Response(child.stdout).text()).length).toBe(0);
+      expect((await new Response(child.stderr).text()).length).toBe(0);
+    } finally {
+      await child.stdin.end();
+    }
+  }));
+
 test("usage failures are a single safe JSON error on stderr", () =>
   isolated(async (_, run) => {
     for (const args of [

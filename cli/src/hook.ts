@@ -6,8 +6,6 @@ import type { Selection } from "./profiles.ts";
 
 /** No SDK, terminal, prompt parsing, inference or access to the wake queue. */
 export function hook(profile: Selection) {
-  process.stdin.resume();
-
   return promptHook(
     Effect.tryPromise({
       try: async (signal) => {
