@@ -26,7 +26,7 @@ const output = Schema.decodeSync(
 );
 
 export async function responder(
-  pilot: InstallationFixture,
+  pilot: Pick<InstallationFixture, "home" | "env" | "origin">,
   actor: Actor,
   address: string,
   port: number,

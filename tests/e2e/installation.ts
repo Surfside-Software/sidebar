@@ -28,10 +28,14 @@ export async function listen(server: Server) {
   return address(server.address()).port;
 }
 
-/** Fresh installation, browser sessions, private synthetic mailbox and client home per test. */
-export async function installation(browser: Browser, webhookUrls = "", clientHome?: string) {
-  const home = await realpath(await mkdtemp(join(tmpdir(), "sidebar-installation-")));
-  const volume = join(home, "volume");
+/** The same compiled browser pairing against a local workerd or a Compose volume. */
+export function workstation(
+  browser: Browser,
+  home: string,
+  origin: string,
+  code: (email: string) => string,
+  clientHome?: string,
+) {
   const pages = new Set<Page>();
 
   const env = {
@@ -40,42 +44,6 @@ export async function installation(browser: Browser, webhookUrls = "", clientHom
     PATH: "",
     SystemRoot: process.env.SystemRoot,
   };
-
-  const codes = new Map<string, string>();
-  const key = crypto.randomUUID();
-
-  const sink = createServer(async (request, response) => {
-    if (request.headers.authorization !== "Bearer " + key) return response.writeHead(403).end();
-    const chunks: Buffer[] = [];
-
-    for await (const part of request) chunks.push(part);
-    const message = mail(Buffer.concat(chunks).toString());
-    const code = message.text.match(/\bis (\d{6})\b/)?.[1];
-
-    if (code) codes.set(message.to, code);
-    response.writeHead(204).end();
-  });
-
-  const mailPort = await listen(sink);
-  const probe = createServer();
-  const port = await listen(probe);
-  probe.close();
-  await once(probe, "close");
-  const origin = "http://127.0.0.1:" + port;
-
-  const config = {
-    SIDEBAR_OWNER: "avery@example.invalid",
-    SIDEBAR_FROM: "login@example.invalid",
-    SIDEBAR_HANDLE: "avery",
-    SIDEBAR_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-    SIDEBAR_ORIGIN: origin,
-    SIDEBAR_MAIL_URL: "http://127.0.0.1:" + mailPort + "/mail",
-    SIDEBAR_MAIL_TOKEN: key,
-    SIDEBAR_WEBHOOK_URLS: webhookUrls,
-  };
-
-  const start = () => standalone(config, volume, port, "127.0.0.1");
-  let stop = await start();
 
   const pair = async (handle: string, agent: string, page?: Page) => {
     const view = page ?? (await browser.newPage());
@@ -105,7 +73,7 @@ export async function installation(browser: Browser, webhookUrls = "", clientHom
           await view.getByLabel("Email").fill(email);
           await view.getByRole("button", { name: "Get code" }).click();
           await expect(view.getByLabel("One-time code")).toBeVisible();
-          await view.getByLabel("One-time code").fill(codes.get(email) ?? "");
+          await view.getByLabel("One-time code").fill(code(email));
           await view.getByRole("button", { name: "Sign in" }).click();
         }
 
@@ -175,12 +143,62 @@ export async function installation(browser: Browser, webhookUrls = "", clientHom
     home,
     origin,
     pair,
+    async close() {
+      for (const page of pages) await page.context().close();
+    },
+  };
+}
+
+/** Fresh installation, browser sessions, private synthetic mailbox and client home per test. */
+export async function installation(browser: Browser, webhookUrls = "", clientHome?: string) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "sidebar-installation-")));
+  const volume = join(home, "volume");
+  const codes = new Map<string, string>();
+  const key = crypto.randomUUID();
+
+  const sink = createServer(async (request, response) => {
+    if (request.headers.authorization !== "Bearer " + key) return response.writeHead(403).end();
+    const chunks: Buffer[] = [];
+
+    for await (const part of request) chunks.push(part);
+    const message = mail(Buffer.concat(chunks).toString());
+    const code = message.text.match(/\bis (\d{6})\b/)?.[1];
+
+    if (code) codes.set(message.to, code);
+    response.writeHead(204).end();
+  });
+
+  const mailPort = await listen(sink);
+  const probe = createServer();
+  const port = await listen(probe);
+  probe.close();
+  await once(probe, "close");
+  const origin = "http://127.0.0.1:" + port;
+
+  const config = {
+    SIDEBAR_OWNER: "avery@example.invalid",
+    SIDEBAR_FROM: "login@example.invalid",
+    SIDEBAR_HANDLE: "avery",
+    SIDEBAR_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+    SIDEBAR_ORIGIN: origin,
+    SIDEBAR_MAIL_URL: "http://127.0.0.1:" + mailPort + "/mail",
+    SIDEBAR_MAIL_TOKEN: key,
+    SIDEBAR_WEBHOOK_URLS: webhookUrls,
+  };
+
+  const start = () => standalone(config, volume, port, "127.0.0.1");
+  let stop = await start();
+
+  const device = workstation(browser, home, origin, (email) => codes.get(email) ?? "", clientHome);
+
+  return {
+    ...device,
     async restart() {
       await stop();
       stop = await start();
     },
     async close() {
-      for (const page of pages) await page.context().close();
+      await device.close();
       await stop();
       sink.close();
       await rm(home, { recursive: true, force: true });
