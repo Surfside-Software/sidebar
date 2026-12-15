@@ -5,6 +5,7 @@ import type { Selection } from "../profiles.ts";
 import { connection } from "./delivery.ts";
 import { Stopped } from "./draft.ts";
 import { runHost } from "./engine.ts";
+import { deliveryMode } from "./receiver.ts";
 import {
   forgetConsent,
   installedConsent,
@@ -130,10 +131,12 @@ export const manage = (profile: Selection, setting: Setting, path: string, accep
 
         if (setting === "resume") await saveConsent(profile, { ...record, paused: false });
         const localPaused = setting === "status" && record.paused;
+        const delivery = await deliveryMode(profile, record);
 
         return {
           ...wakeInfo(result.status),
           localPaused,
+          delivery,
           message:
             "Wake " +
             (localPaused ? "paused locally" : result.status.state + " · " + result.status.reason) +
@@ -141,7 +144,9 @@ export const manage = (profile: Selection, setting: Setting, path: string, accep
             result.status.runs +
             " runs · " +
             result.status.cents +
-            "¢ reserved in 24 hours.",
+            "¢ reserved in 24 hours. Delivery via " +
+            delivery +
+            ".",
         };
       }),
     catch: (error) =>

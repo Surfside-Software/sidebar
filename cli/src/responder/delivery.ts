@@ -9,6 +9,7 @@ import {
   PollResult,
   protocol,
   questionEvent,
+  subscriptionRequest,
 } from "../../../src/events.ts";
 import { binding, type WakeAction, WakeResult } from "../../../src/wake.ts";
 import { ClientFailure, unavailable } from "../failure.ts";
@@ -59,6 +60,19 @@ const list = Schema.decodeSync(
 
 const page = Schema.decodeSync(
   Schema.fromJsonString(Schema.Struct({ ...rpc, result: PollResult })),
+);
+
+const lease = Schema.decodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      ...rpc,
+      result: Schema.Struct({
+        resultType: Schema.Literal("complete"),
+        id: Schema.String,
+        refreshBefore: Schema.String,
+      }),
+    }),
+  ),
 );
 
 const bookmark = Schema.decodeSync(
@@ -169,6 +183,16 @@ export function connection(profile: Selection, consent: Consent) {
       if (result.events.some((item) => item.eventId !== item.data.threadId)) throw access();
 
       return result;
+    },
+
+    async subscribe(url: string, secret: string, cursor: string | null, signal: AbortSignal) {
+      const request = subscriptionRequest(url, { cursor, secret });
+
+      return lease(await post("/mcp", request, signal)).result;
+    },
+
+    async unsubscribe(url: string) {
+      await post("/mcp", subscriptionRequest(url), AbortSignal.timeout(1800));
     },
 
     async checkpoint(cursor: string) {

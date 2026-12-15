@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { installation, listen } from "./installation.ts";
-import { draft, example, responder } from "./companion.ts";
+import { draft, example, relay, responder } from "./companion.ts";
 
 const ask = {
   to: "@sam",
@@ -321,5 +321,117 @@ test("one home keeps two installations' grants, wake sources, events and feedbac
     two.close();
     await second.close();
     await first.close();
+  }
+});
+
+test("signed wake verifies raw bytes, coalesces retries and pauses without losing work", async ({
+  browser,
+}) => {
+  test.setTimeout(60000);
+  const proxy = await relay();
+  const pilot = await installation(browser, proxy.config.url);
+  const local = await model();
+
+  try {
+    const owner = await pilot.pair("avery", "owner");
+    await owner.invite("sam");
+    const actor = await pilot.pair("sam", "responder");
+
+    const host = await responder(
+      pilot,
+      actor,
+      "@sam/responder",
+      local.port,
+      "local",
+      undefined,
+      30,
+      proxy.config,
+    );
+
+    await host.enable();
+    await host.approve();
+    proxy.release();
+    const service = host.launch("daemon");
+
+    try {
+      const mode = async () => (await host.run("wake", "status")).delivery;
+      await expect.poll(mode, { timeout: 8000 }).toBe("signed webhook and poll");
+      const second = await host.launch("daemon", "--once").done;
+      expect(second.code).toBe(1);
+      expect(second.err).toContain("Another process");
+      expect(local.calls()).toBe(0);
+      const question = (await owner.call("ask", ask)).threads[0];
+
+      if (!question) throw new Error("Expected question");
+      await expect.poll(proxy.accepted, { timeout: 6500 }).toBe(2);
+      expect(proxy.refused()).toBe(1);
+      await expect.poll(local.calls).toBe(1);
+      const status = async () => (await host.run("wake", "status")).reason;
+      await expect.poll(status).toBe("Draft awaiting review");
+      const response = (await actor.call("read", { id: question.id })).threads[0];
+      expect(response?.claim?.draft?.body).toBe("Use revision C.");
+      await host.run("pause");
+      await expect.poll(mode).toBe("poll, no webhook lease");
+      await owner.call("ask", { ...ask, requestId: "offline" });
+      expect(local.calls()).toBe(1);
+    } finally {
+      service.child.kill();
+      await service.done;
+    }
+
+    await host.run("resume");
+    expect(await host.once()).toMatchObject({ drafts: 1 });
+    expect(local.calls()).toBe(2);
+    expect(proxy.accepted()).toBe(2);
+  } finally {
+    proxy.close();
+    local.close();
+    await pilot.close();
+  }
+});
+
+test("an occupied webhook port preserves outbound-only pickup", async ({ browser }) => {
+  const proxy = await relay();
+  const pilot = await installation(browser, proxy.config.url);
+  const local = await model();
+
+  try {
+    const owner = await pilot.pair("avery", "owner");
+    await owner.invite("sam");
+    const actor = await pilot.pair("sam", "responder");
+
+    const host = await responder(
+      pilot,
+      actor,
+      "@sam/responder",
+      local.port,
+      "local",
+      undefined,
+      30,
+      proxy.config,
+    );
+
+    await host.enable();
+    await host.approve();
+    await owner.call("ask", ask);
+    const service = host.launch("daemon");
+
+    try {
+      await expect.poll(local.calls).toBe(1);
+      await expect
+        .poll(async () => (await host.run("wake", "status")).reason)
+        .toBe("Draft awaiting review");
+      expect(await host.run("wake", "status")).toMatchObject({
+        delivery: "poll, no webhook lease",
+      });
+      expect(proxy.accepted()).toBe(0);
+    } finally {
+      service.child.kill();
+      await service.done;
+    }
+  } finally {
+    proxy.close();
+    local.close();
+    await pilot.close();
   }
 });

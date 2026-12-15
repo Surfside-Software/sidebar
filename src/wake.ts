@@ -95,6 +95,7 @@ export const binding = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 export const PolicySummary = Schema.Struct({
   ...Rules.fields,
   engine: Schema.Literals(["acp", "t3"]),
+  callback: Schema.optionalKey(Schema.Boolean),
   sources: integer(1, 4),
   fingerprint: binding,
 });

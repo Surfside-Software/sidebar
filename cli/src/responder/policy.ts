@@ -5,6 +5,7 @@ import { lstat, open, readFile, realpath, rm } from "node:fs/promises";
 import { isAbsolute, join, normalize } from "node:path";
 import { readGrant } from "../../../scripts/grant.ts";
 import { Label } from "../../../src/inbox.ts";
+import { Endpoint } from "../../../src/events.ts";
 import { binding, Rules, type PolicySummary } from "../../../src/wake.ts";
 import { ClientFailure, invalid } from "../failure.ts";
 import { missing, writePrivate, type Selection } from "../profiles.ts";
@@ -39,10 +40,33 @@ const Host = Schema.Union([
 
 export type Host = typeof Host.Type;
 
+const Webhook = Schema.Struct({
+  port,
+  url: Endpoint.check(
+    Schema.makeFilter((value) => {
+      const parsed = URL.parse(value);
+
+      return (
+        !!parsed &&
+        parsed.href === value &&
+        !parsed.username &&
+        !parsed.password &&
+        !parsed.hash &&
+        !parsed.search &&
+        (parsed.protocol === "https:" ||
+          (parsed.protocol === "http:" && parsed.hostname === "127.0.0.1"))
+      );
+    }),
+  ),
+});
+
+export type Receiver = typeof Webhook.Type;
+
 /** The local policy selects fixed sources and one exact, credential-free loopback model. */
 export const LocalPolicy = Schema.Struct({
   ...Rules.fields,
   host: Host,
+  webhook: Schema.optionalKey(Webhook),
   sources: Schema.Array(Source).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
 });
 
@@ -155,6 +179,13 @@ export async function propose(profile: Selection, path: string) {
   const grant = await readGrant(profile.file);
   const account = accountId(profile, grant.origin, grant.clientId);
   const policy = parsePolicy(await text(path, 32768));
+
+  if (
+    policy.webhook &&
+    (policy.webhook.port === policy.host.port ||
+      (policy.webhook.url.startsWith("http:") && !grant.origin.startsWith("http://127.0.0.1:")))
+  )
+    throw changed();
   const hashes = (await readSources(policy)).map(({ hash }) => hash);
 
   return Consent.make({
@@ -168,11 +199,12 @@ export async function propose(profile: Selection, path: string) {
 }
 
 export function summary(consent: Consent): PolicySummary {
-  const { host, sources, ...policy } = consent.policy;
+  const { host, sources, webhook, ...policy } = consent.policy;
 
   return {
     ...policy,
     engine: host.adapter === "t3" ? "t3" : "acp",
+    ...(webhook ? { callback: true } : undefined),
     sources: sources.length,
     fingerprint: consent.fingerprint,
   };

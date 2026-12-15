@@ -6,6 +6,7 @@ import type { Selection } from "../profiles.ts";
 import { connection, type Connection } from "./delivery.ts";
 import { privateDraft, researchPrompt, Stopped } from "./draft.ts";
 import { runHost } from "./engine.ts";
+import { receiver } from "./receiver.ts";
 import { assertCurrent, locked, readConsent, sources, type Consent } from "./policy.ts";
 
 const action = WakeAction.cases;
@@ -108,18 +109,28 @@ interface Outcome {
 const idle = (reason: WakeReason, next = 10000): Outcome => ({ reason, drafts: 0, next });
 
 /** The event page is a hint. Reconcile against the durable inbox even if an occurrence is missed. */
-function consumer(profile: Selection, consent: Consent) {
+function consumer(profile: Selection, consent: Consent, once: boolean) {
   const remote = connection(profile, consent);
+
+  const callback =
+    !once && consent.policy.webhook
+      ? receiver(profile, consent.policy.webhook, consent.fingerprint, remote)
+      : undefined;
+
   let negotiated = false;
   let reconcile = 0;
 
-  return async (signal: AbortSignal): Promise<Outcome> => {
+  const receive = async (signal: AbortSignal): Promise<Outcome> => {
     const { key } = consent;
     const state = await remote.wake(action.Status.make({ key }), signal);
 
     if (!WakeResult.guards.State(state) || !state.status) return idle("Access revoked");
 
-    if (state.status.state !== "on") return idle(state.status.reason);
+    if (state.status.state !== "on") {
+      await callback?.stop();
+
+      return idle(state.status.reason);
+    }
 
     if (!negotiated) {
       await remote.negotiate(signal);
@@ -127,6 +138,7 @@ function consumer(profile: Selection, consent: Consent) {
     }
 
     const cursor = await remote.cursor();
+    await callback?.ensure(cursor, signal);
     const page = await remote.poll(cursor, signal);
     const next = page.hasMore ? 100 : Math.max(1000, Math.min(300000, page.nextPollMs));
     const catchUp = !cursor || page.truncated || performance.now() >= reconcile;
@@ -162,40 +174,68 @@ function consumer(profile: Selection, consent: Consent) {
 
     return { drafts, reason: decisions.at(-1) ?? reason, next };
   };
+
+  return { key: consent.key, receive, callback };
 }
 
 async function listen(profile: Selection, once: boolean, signal: AbortSignal) {
-  let active: { key: string; receive: ReturnType<typeof consumer> } | undefined;
+  let active: ReturnType<typeof consumer> | undefined;
   let failures = 0;
 
-  while (!signal.aborted) {
-    let outcome: Outcome;
+  try {
+    while (!signal.aborted) {
+      let outcome: Outcome;
 
-    try {
-      const consent = await readConsent(profile);
+      try {
+        const consent = await readConsent(profile);
 
-      if (!consent || consent.paused) {
+        if (!consent || consent.paused || active?.key !== consent.key) {
+          await active?.callback?.stop();
+          active = undefined;
+        }
+
+        if (!consent || consent.paused) {
+          outcome = idle(consent ? "Paused" : "Disabled", 5000);
+        } else {
+          active ??= consumer(profile, consent, once);
+          outcome = await active.receive(signal);
+        }
+
+        failures = 0;
+      } catch (error) {
+        if (once) throw error;
+        await active?.callback?.stop();
         active = undefined;
-        outcome = idle(consent ? "Paused" : "Disabled", 5000);
-      } else {
-        if (active?.key !== consent.key)
-          active = { key: consent.key, receive: consumer(profile, consent) };
-        outcome = await active.receive(signal);
+        failures = Math.min(failures + 1, 6);
+        outcome = idle(
+          "Interrupted",
+          Math.min(120000, 2000 * 2 ** failures) + Math.random() * 1000,
+        );
       }
 
-      failures = 0;
-    } catch (error) {
-      if (once) throw error;
-      active = undefined;
-      failures = Math.min(failures + 1, 6);
-      outcome = idle("Interrupted", Math.min(120000, 2000 * 2 ** failures) + Math.random() * 1000);
+      if (once) return { drafts: outcome.drafts, reason: outcome.reason };
+      const callback = active?.callback;
+
+      if (!callback) await delay(outcome.next, undefined, { signal });
+      else {
+        const until = performance.now() + outcome.next;
+        const wait = AbortSignal.any([signal, callback.signal]);
+
+        while (!wait.aborted && performance.now() < until) {
+          await delay(Math.min(1000, until - performance.now()), undefined, { signal: wait }).catch(
+            () => undefined,
+          );
+          const local = await readConsent(profile).catch(() => undefined);
+
+          if (!local || local.paused || local.key !== active?.key) break;
+        }
+      }
     }
 
-    if (once) return { drafts: outcome.drafts, reason: outcome.reason };
-    await delay(outcome.next, undefined, { signal });
+    return { drafts: 0, reason: "Cancelled" };
+  } finally {
+    await active?.callback?.stop();
   }
-
-  return { drafts: 0, reason: "Cancelled" };
 }
 
 export const daemon = (profile: Selection, once: boolean) =>

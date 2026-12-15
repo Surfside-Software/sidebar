@@ -88,11 +88,8 @@ export function eventDefinition(webhooks: boolean) {
 }
 
 /** Headers and request metadata also used by the outbound companion. */
-export function eventRequest(
-  method: "server/discover" | "events/list" | "events/poll" | "events/stream",
-  cursor: string | null = null,
-) {
-  const named = method === "events/poll" || method === "events/stream";
+function envelope(method: string, settings?: Record<string, Schema.Json>) {
+  const named = settings !== undefined;
 
   return {
     headers: {
@@ -108,8 +105,32 @@ export function eventRequest(
       method,
       params: {
         _meta: { [versionKey]: protocol, [capabilitiesKey]: { extensions: { [extension]: {} } } },
-        ...(named ? { name: questionEvent, arguments: {}, cursor } : undefined),
+        ...(named ? { name: questionEvent, arguments: {} } : undefined),
+        ...settings,
       },
     }),
   };
+}
+
+export function eventRequest(
+  method: "server/discover" | "events/list" | "events/poll" | "events/stream",
+  cursor: string | null = null,
+) {
+  return envelope(
+    method,
+    method === "events/poll" || method === "events/stream" ? { cursor } : undefined,
+  );
+}
+
+export function subscriptionRequest(
+  url: string,
+  request?: { cursor: string | null; secret: string },
+) {
+  if (!request) return envelope("events/unsubscribe", { delivery: { url } });
+
+  return envelope("events/subscribe", {
+    delivery: { mode: "webhook", url, secret: request.secret },
+    cursor: request.cursor,
+    ttlMs: 300000,
+  });
 }

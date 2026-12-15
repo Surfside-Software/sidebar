@@ -771,7 +771,9 @@ function responder(h: H, agent: string, status: WakeStatus) {
         policy.engine.toUpperCase() +
         " with " +
         policy.sources +
-        " approved sources. Match the policy code " +
+        (policy.sources === 1 ? " approved source. " : " approved sources. ") +
+        (policy.callback ? "Signed webhook and polling. " : "Outbound polling. ") +
+        "Match the policy code " +
         policy.fingerprint.slice(0, 12) +
         " with the local client.",
     ),

@@ -2,10 +2,11 @@ import { expect } from "@playwright/test";
 import { Schema } from "effect";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Snapshot } from "../../src/agents.ts";
-import { binary, type Actor, type InstallationFixture } from "./installation.ts";
+import { binary, listen, type Actor, type InstallationFixture } from "./installation.ts";
 
 const decode = Schema.decodeSync(Schema.fromJsonString(Snapshot));
 export const example = "Revision C was approved on Monday.";
@@ -32,11 +33,13 @@ export async function responder(
   adapter = "local",
   image?: string,
   seconds = 30,
+  webhook?: { url: string; port: number },
 ) {
   const file = join(pilot.home, actor.profile + "-policy.json");
   const source = join(pilot.home, actor.profile + "-log.md");
 
   const policy = {
+    webhook,
     senders: ["@avery"],
     channels: ["review"],
     topics: ["revision"],
@@ -113,5 +116,63 @@ export async function responder(
     probe: () => run("wake", "probe", "--policy", file),
     enable: () => run("wake", "enable", "--policy", file, "--consent"),
     once: () => run("daemon", "--once"),
+  };
+}
+
+/** An operator's reverse proxy. Replay authenticated deliveries without retaining event bodies. */
+export async function relay() {
+  const hold = createServer((_, response) => response.writeHead(503).end());
+  const port = await listen(hold);
+  const dest = "http://127.0.0.1:" + port + "/incoming";
+  let accepted = 0;
+  let refused = 0;
+
+  const reverse = createServer(async (request, response) => {
+    try {
+      const data: Buffer[] = [];
+
+      for await (const chunk of request) data.push(chunk);
+      const body = Buffer.concat(data).toString();
+
+      const headers = {
+        "content-type": "application/json",
+        "x-mcp-subscription-id": String(request.headers["x-mcp-subscription-id"]),
+        "webhook-id": String(request.headers["webhook-id"]),
+        "webhook-signature": String(request.headers["webhook-signature"]),
+        "webhook-timestamp": String(request.headers["webhook-timestamp"]),
+      };
+
+      const send = (payload: string) =>
+        fetch(dest, { method: "POST", headers, body: payload, redirect: "error" });
+
+      if (body.includes('"eventId"')) {
+        if ((await send(body + " ")).status === 400) refused++;
+
+        if ((await send(body)).status === 204) accepted++;
+      }
+
+      const result = await send(body);
+
+      if (result.status === 204) accepted++;
+      response.writeHead(result.status, { "content-type": "application/json" });
+      response.end(await result.text());
+    } catch {
+      response.writeHead(503).end();
+    }
+  });
+
+  const url = "http://127.0.0.1:" + (await listen(reverse)) + "/incoming";
+
+  return {
+    config: { url, port },
+    refused: () => refused,
+    accepted: () => accepted,
+    release: () => hold.close(),
+    close() {
+      reverse.closeAllConnections();
+      reverse.close();
+
+      if (hold.listening) hold.close();
+    },
   };
 }
