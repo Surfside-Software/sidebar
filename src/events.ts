@@ -60,7 +60,10 @@ export const subscribe = {
   ttlMs: Schema.optionalKey(Schema.NullOr(duration)),
 };
 
-export const unsubscribe = { delivery: Schema.Struct({ url: Endpoint }) };
+/** The beta keys by URL. Older draft senders also repeat the webhook delivery mode. */
+export const unsubscribe = {
+  delivery: Schema.Struct({ url: Endpoint, mode: Schema.optionalKey(Schema.Literal("webhook")) }),
+};
 
 export const EventOperation = Schema.TaggedUnion({
   Poll: { ...replay, maxEvents },

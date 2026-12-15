@@ -71,3 +71,25 @@ or register an approved signed callback. Do not point a webhook at a
 thread, a prompt hook or another MCP endpoint. The integration tests use
 a local protocol peer and verify challenges, signatures and retries.
 No hosted callback, Executor account or T3 session is required.
+
+## Compatibility observed on December 15, 2026
+
+A fresh, disposable Executor 2.0.0-beta.90 accepted the same protocol and
+method headers, event name header, request metadata and `whsec_` signing
+scheme. We checked `server/discover`, `events/list`, a subscription to
+`executor.app_event`, its signed challenge and removal. The fresh server
+had no connected accounts. This checks the producer contract. It does
+not route Sidebar traffic through a hosted gateway.
+
+- The beta advertises `capabilities.extensions["io.modelcontextprotocol/events"]`.
+  That Executor version advertises top-level `capabilities.events` and
+  webhook delivery only. Sidebar advertises the beta and supports poll,
+  stream and optional webhook delivery.
+- Include `Mcp-Name` on named methods as the beta requires, even when an
+  older client example omits it. Executor's unsubscribe expects
+  `{"mode":"webhook","url":"…"}` under `delivery`. Sidebar accepts that
+  and the beta's `{"url":"…"}`. Other modes are rejected.
+- To consume Sidebar events in T3, use the [verified receiver](wake.md#delivery-and-recovery)
+  with the sealed T3 adapter. It signals authenticated catch-up. If a
+  callback is lost, polling reconciles the durable inbox. The receiver
+  does not pass event text to a model or send input to an existing thread.

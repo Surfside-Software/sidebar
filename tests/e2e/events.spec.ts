@@ -218,6 +218,19 @@ test("Standard Webhooks verifies challenges, retries with a stable ID, refreshes
     const cancel = () => rpc(agent, "events/unsubscribe", { delivery: { url } });
     expect(await (await cancel()).json()).toMatchObject({ result: { resultType: "complete" } });
     expect(await (await cancel()).json()).toMatchObject({ error: { code: -32023 } });
+    // Executor's 2026-07-28 dialect repeats delivery.mode on unsubscribe.
+    expect((await enroll(delivered.cursor)).ok).toBe(true);
+
+    const unsubscribe = (mode: string) =>
+      rpc(agent, "events/unsubscribe", {
+        delivery: { mode, url },
+        _meta: { [versionKey]: protocol, [capabilitiesKey]: {} },
+      });
+
+    expect(await (await unsubscribe("poll")).json()).toMatchObject({ error: { code: -32602 } });
+    expect(await (await unsubscribe("webhook")).json()).toMatchObject({
+      result: { resultType: "complete" },
+    });
   } finally {
     sink.close();
     await pilot.close();
