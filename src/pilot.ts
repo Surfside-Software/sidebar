@@ -151,7 +151,38 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     const run = (operation: Operation) =>
       member({ kind: "agent", owner: membership.address, clientId: grant.clientId, operation });
 
-    if (pathname === "/mcp") return httpMcp(request, run);
+    if (pathname === "/mcp") {
+      return httpMcp(request, run, {
+        origin,
+        secret,
+        space: membership.space,
+        clientId: grant.clientId,
+        urls: env.SIDEBAR_WEBHOOK_URLS,
+        event: async (operation) => {
+          const verified = await auth.api
+            .verifySidebar({ headers: request.headers })
+            .catch(() => null);
+
+          if (!verified || verified.clientId !== grant.clientId) return bad(403);
+          const current = await db.resolve(verified, local);
+
+          if (
+            !current ||
+            current.address !== membership.address ||
+            current.space !== membership.space
+          )
+            return bad(403);
+          const route = await access(current);
+
+          return route({
+            kind: "event",
+            owner: current.address,
+            clientId: verified.clientId,
+            operation,
+          });
+        },
+      });
+    }
 
     if (pathname === "/api/v1/operations") {
       const connected = await run(Operation.cases.Connect.make({}));

@@ -1,4 +1,7 @@
 import { limits, WorkspaceName } from "./directory.ts";
+import { EventStore } from "./event-store.ts";
+import { EventOperation } from "./events.ts";
+import { HookStore } from "./hook-store.ts";
 import { FeedbackQueue, FeedbackReview, Triage } from "./feedback.ts";
 import { DurableObject } from "cloudflare:workers";
 import { Option, Schema } from "effect";
@@ -78,6 +81,12 @@ const MemberRequest = Schema.Union([
     feedback: Schema.optionalKey(FeedbackReview),
   }),
   Schema.Struct({
+    kind: Schema.Literal("event"),
+    owner: Address,
+    clientId: Schema.String,
+    operation: EventOperation,
+  }),
+  Schema.Struct({
     kind: Schema.Literal("agent"),
     owner: Address,
     clientId: Schema.String,
@@ -120,11 +129,16 @@ const parsePreferences = Schema.decodeUnknownSync(Schema.fromJsonString(Preferen
 export class Workspace extends DurableObject {
   private readonly sql = this.ctx.storage.sql;
   private readonly queue: FeedbackQueue;
+  private readonly events: EventStore;
+  private readonly hooks: HookStore;
   private readonly keys: Option.Option<typeof LocalKeys.Type>;
 
   constructor(ctx: DurableObjectState, env: WebsiteEnv) {
     super(ctx, env);
     this.queue = new FeedbackQueue(this.sql);
+    const space = ctx.id.name ?? "demo";
+    this.events = new EventStore(this.sql, env.PILOT_SECRET, space);
+    this.hooks = new HookStore(this.sql, this.events, space, env);
     this.keys = parseKeys("LOCAL_AGENT_KEYS" in env ? env.LOCAL_AGENT_KEYS : undefined);
     ctx.storage.transactionSync(() => {
       this.sql.exec(
@@ -219,6 +233,7 @@ export class Workspace extends DurableObject {
   }
 
   private revoke(address: Client, now: number) {
+    this.hooks.revoke(address);
     this.sql.exec("UPDATE connections SET enabled=0 WHERE client=?", address);
     this.sql.exec("UPDATE progress SET retryAt=0 WHERE agent=?", address);
 
@@ -359,6 +374,16 @@ export class Workspace extends DurableObject {
     }
 
     if (!grant || !Schema.is(Address)(grant.address)) return denied("Access denied", 403);
+
+    if (input.kind === "event") {
+      if (!this.connections().some((entry) => entry.enabled && entry.client === grant.address))
+        return denied("Access denied", 403);
+
+      if (EventOperation.guards.Poll(input.operation))
+        return Response.json(this.events.poll(grant.address, input.operation, now));
+
+      return this.hooks.update(grant.address, input.operation, now);
+    }
 
     return this.agent(grant.address, input.operation, now, context);
   }
@@ -622,7 +647,26 @@ export class Workspace extends DurableObject {
 
     if (updated !== existing) this.save(updated);
 
+    if (context && Operation.guards.Ask(op) && updated.to) {
+      this.events.append(updated);
+      this.hooks.notify(updated.to, now);
+    }
+
     return respond(result([publicThread(updated, client, Operation.guards.Claim(op))]));
+  }
+
+  private async schedule() {
+    const next = this.hooks.next();
+
+    if (next === null) return;
+    const current = await this.ctx.storage.getAlarm();
+
+    if (current === null || current > next) await this.ctx.storage.setAlarm(next);
+  }
+
+  override async alarm() {
+    await this.hooks.alarm();
+    await this.schedule();
   }
 
   override async fetch(request: Request) {
@@ -646,9 +690,19 @@ export class Workspace extends DurableObject {
 
       if (Option.isNone(input)) return denied("Invalid request", 400);
 
-      return this.ctx.storage.transactionSync(() =>
-        this.member(input.value.input, time, input.value.context),
+      const operation = input.value.input;
+
+      const response = this.ctx.storage.transactionSync(() =>
+        this.member(operation, time, input.value.context),
       );
+
+      if (
+        (operation.kind === "agent" && Operation.guards.Ask(operation.operation)) ||
+        (operation.kind === "event" && !EventOperation.guards.Poll(operation.operation))
+      )
+        await this.schedule();
+
+      return response;
     }
 
     if (path === "/api/agent") {

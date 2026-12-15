@@ -25,5 +25,6 @@ export const Config = Schema.Struct({
   SIDEBAR_HANDLE: Name,
   SIDEBAR_FROM: address,
   SIDEBAR_MAIL_URL: secureUrl,
+  SIDEBAR_WEBHOOK_URLS: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(8192))),
   SIDEBAR_MAIL_TOKEN: Schema.String.check(Schema.isMinLength(1)),
 });

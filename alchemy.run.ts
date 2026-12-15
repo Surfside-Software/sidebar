@@ -1,6 +1,6 @@
 import * as Alchemy from "alchemy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Config, Effect, Layer } from "effect";
+import { Config, Effect, Layer, Redacted } from "effect";
 import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
 import { delivery, workerRoutes } from "./src/hosting.ts";
 
@@ -20,6 +20,9 @@ export const Website = Cloudflare.Website.EffectUI("Website", {
     SIDEBAR_OWNER: Config.Redacted("SIDEBAR_OWNER"),
     SIDEBAR_HANDLE: Config.String("SIDEBAR_HANDLE").pipe(Config.withDefault("owner")),
     SIDEBAR_FROM: from,
+    SIDEBAR_WEBHOOK_URLS: Config.Redacted("SIDEBAR_WEBHOOK_URLS").pipe(
+      Config.withDefault(Redacted.make("")),
+    ),
     SIDEBAR_ORIGIN: "https://" + delivery.staging,
     PILOT_SECRET: Config.Redacted("SIDEBAR_SECRET"),
   },

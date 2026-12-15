@@ -9,6 +9,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 
 type Settings = {
   origin: string;
+  webhookUrls?: string;
   secret: string;
   owner: string;
   handle: string;
@@ -62,6 +63,7 @@ export async function startRuntime(settings: Settings) {
             IDENTITY: { type: "d1", id: "sidebar-identity" },
             WORKSPACES: { type: "durable-object", worker: "sidebar", exportName: "Workspace" },
             APP_STAGE: text(settings.stage),
+            SIDEBAR_WEBHOOK_URLS: text(settings.webhookUrls ?? ""),
             SIDEBAR_HANDLE: text(settings.handle),
             SIDEBAR_OWNER: text(settings.owner),
             SIDEBAR_ORIGIN: text(settings.origin),

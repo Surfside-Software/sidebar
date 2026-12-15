@@ -33,6 +33,7 @@ export async function standalone(
     handle: config.SIDEBAR_HANDLE,
     from: config.SIDEBAR_FROM,
     secret: config.SIDEBAR_SECRET,
+    webhookUrls: config.SIDEBAR_WEBHOOK_URLS ?? "",
     mailbox: {
       type: "fetcher",
       async handler(request) {
