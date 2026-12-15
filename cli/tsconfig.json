@@ -25,6 +25,6 @@
       }
     ]
   },
-  "include": ["src", "tests", "scripts", "*.ts", "tools/lint.ts"],
+  "include": ["src", "runner", "tests", "scripts", "*.ts", "tools/lint.ts"],
   "exclude": ["repos", "tools/oxlint", "node_modules", "dist"]
 }

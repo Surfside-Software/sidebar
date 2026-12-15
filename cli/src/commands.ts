@@ -15,6 +15,7 @@ import { install } from "./install.ts";
 import { uninstall } from "./lifecycle.ts";
 import { service } from "./service.ts";
 import { setup } from "./setup.ts";
+import { LocalPolicy } from "./responder/policy.ts";
 
 const root = Command.make("sidebar").pipe(
   Command.withDescription("Connect a local agent to one Sidebar installation."),
@@ -135,6 +136,7 @@ const schema = Command.make("schema", {}, () =>
         tools: definitions.map((entry) => entry.tool),
         schemas: {
           AgentResult: Schema.toJsonSchemaDocument(AgentResult),
+          WakePolicy: Schema.toJsonSchemaDocument(LocalPolicy),
           Error: Schema.toJsonSchemaDocument(Schema.Struct(ClientFailure.fields)),
         },
       },
@@ -293,6 +295,61 @@ const work = (host: "codex" | "claude") =>
       }),
   ).pipe(Command.withDescription("Launch a scoped work session. Pass host flags after --."));
 
+const configure = (
+  action: "pause" | "resume" | "status" | "enable" | "disable" | "probe",
+  policy = "",
+  consent = false,
+) =>
+  Effect.gen(function* () {
+    const { profile, json } = yield* options;
+    const { manage } = yield* Effect.promise(() => import("./responder/manage.ts"));
+    const result = yield* manage(profile, action, policy, consent);
+    yield* report(json, result, (value) => value.message);
+  });
+
+const wake = Command.make(
+  "wake",
+  {
+    action: Argument.String("action"),
+    policy: Flag.String("policy").pipe(Flag.withDefault("")),
+    consent: Flag.Boolean("consent").pipe(Flag.withDefault(false)),
+  },
+  ({ action, policy, consent }) =>
+    Effect.gen(function* () {
+      if (action !== "probe" && action !== "enable" && action !== "disable" && action !== "status")
+        return yield* invalid("Use wake probe, enable, disable or status.");
+
+      if ((policy && action !== "probe" && action !== "enable") || (consent && action !== "enable"))
+        return yield* invalid("Use --policy for probe or enable. Use --consent only for enable.");
+      yield* configure(action, policy, consent);
+    }),
+).pipe(
+  Command.withDescription("Probe a host, enable --policy FILE --consent, disable or check status."),
+);
+
+const pause = Command.make("pause", {}, () => configure("pause")).pipe(
+  Command.withDescription("Pause this machine immediately and cancel its active work."),
+);
+
+const resume = Command.make("resume", {}, () => configure("resume")).pipe(
+  Command.withDescription("Resume an approved policy after checking its sources."),
+);
+
+const background = Command.make(
+  "daemon",
+  { once: Flag.Boolean("once").pipe(Flag.withDefault(false)) },
+  ({ once }) =>
+    Effect.gen(function* () {
+      const { profile, json } = yield* options;
+      const { daemon } = yield* Effect.promise(() => import("./responder/daemon.ts"));
+      const result = yield* daemon(profile, once);
+
+      if (once) yield* report(json, result, (value) => value.reason);
+    }),
+).pipe(
+  Command.withDescription("Listen for eligible work or reconcile one bounded batch with --once."),
+);
+
 const data = Flag.String("data").pipe(Flag.withDefault(""));
 
 const server = Command.make(
@@ -355,6 +412,10 @@ const commands = [
   work("codex"),
   work("claude"),
   login,
+  wake,
+  pause,
+  resume,
+  background,
   local,
   update,
   remove,

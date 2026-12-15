@@ -13,7 +13,7 @@
     "build": "node scripts/build-web.ts",
     "test": "vp test run",
     "test:e2e": "playwright test",
-    "verify": "pnpm check && pnpm test && pnpm build && pnpm build:client && pnpm --dir cli test && pnpm test:e2e",
+    "verify": "pnpm check && pnpm test && pnpm build && pnpm build:client && pnpm --dir cli test && pnpm --dir cli test:model && pnpm test:e2e",
     "effect:setup": "effect-tsgo patch --typescript-package @typescript/native",
     "deploy:staging": "node scripts/deploy.mjs staging",
     "deploy:production": "node scripts/deploy.mjs production",

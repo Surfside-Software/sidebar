@@ -5,6 +5,7 @@ import { ClientFailure, invalid, storage } from "./failure.ts";
 import { configureHooks } from "./harness.ts";
 import { removeBinary } from "./install.ts";
 import { missing, profiles, select, type Selection } from "./profiles.ts";
+import { forgetConsent, locked } from "./responder/policy.ts";
 import { service } from "./service.ts";
 
 /** Global removal is explicit and never erases a profile, revokes a grant or edits a user's harness files. */
@@ -30,6 +31,10 @@ export const uninstall = (profile: Selection, all: boolean) =>
       const target = select(profile, name);
 
       if (target instanceof ClientFailure) return yield* target;
+      yield* Effect.tryPromise({
+        try: () => locked(target, "policy", () => forgetConsent(target)),
+        catch: storage,
+      });
       yield* service(target, "remove");
       yield* configureHooks(target, "none");
     }

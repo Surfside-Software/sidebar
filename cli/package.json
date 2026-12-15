@@ -13,7 +13,7 @@
     "build": "bun scripts/build.ts",
     "check": "tsc --noEmit",
     "test": "bun test tests",
-    "verify": "pnpm check && pnpm build && pnpm test",
+    "verify": "pnpm check && pnpm build && pnpm test && pnpm test:model",
     "bench": "strobe bench tests/cli.bench.ts --head .",
     "test:model": "tear test tests/wake.tear.ts",
     "measure": "bun scripts/measure.ts"

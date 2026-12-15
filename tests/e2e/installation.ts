@@ -2,7 +2,8 @@ import { expect, type Browser, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -28,11 +29,18 @@ export async function listen(server: Server) {
 }
 
 /** Fresh installation, browser sessions, private synthetic mailbox and client home per test. */
-export async function installation(browser: Browser, webhookUrls = "") {
-  const home = await mkdtemp(resolve(".local/installation-"));
+export async function installation(browser: Browser, webhookUrls = "", clientHome?: string) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "sidebar-installation-")));
   const volume = join(home, "volume");
   const pages = new Set<Page>();
-  const env = { HOME: home, USERPROFILE: home, PATH: "", SystemRoot: process.env.SystemRoot };
+
+  const env = {
+    HOME: clientHome ?? home,
+    USERPROFILE: clientHome ?? home,
+    PATH: "",
+    SystemRoot: process.env.SystemRoot,
+  };
+
   const codes = new Map<string, string>();
   const key = crypto.randomUUID();
 
@@ -73,7 +81,7 @@ export async function installation(browser: Browser, webhookUrls = "") {
     const view = page ?? (await browser.newPage());
     pages.add(view);
     const profile = handle + "-" + agent;
-    const file = join(home, ".sidebar", "grants", profile + ".json");
+    const file = join(env.HOME, ".sidebar", "grants", profile + ".json");
 
     const client = spawn(binary, ["setup", "--profile", profile, "--server", origin], {
       env,

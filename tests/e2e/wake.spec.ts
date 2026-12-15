@@ -168,3 +168,53 @@ test("a live work prompt suppresses wake and revocation interrupts a running cla
     await pilot.close();
   }
 });
+
+test("a pre-inference reservation expires for another machine without charging a run", async ({
+  browser,
+}) => {
+  test.setTimeout(45000);
+  const pilot = await installation(browser);
+
+  try {
+    const owner = await pilot.pair("avery", "sender");
+    await owner.invite("sam");
+    const a = companion(await pilot.pair("sam", "first"));
+    const b = companion(await pilot.pair("sam", "second", a.actor.page));
+    const first = await a.propose();
+    const second = await b.propose();
+    await a.actor.manage({ agent: "@sam/first", policyId: first, wake: "approve" });
+    await b.actor.manage({ agent: "@sam/second", policyId: second, wake: "approve" });
+    await owner.call("ask", {
+      requestId: "lost",
+      to: "@sam",
+      channel: "review",
+      body: "Which revision?",
+    });
+    const stale = await a.send(a.reserve);
+
+    if (!WakeResult.guards.Reserved(stale)) throw new Error("Missing reservation");
+    expect(await b.send(b.reserve)).toMatchObject({ reason: "Concurrency limit" });
+    await pilot.restart();
+    await expect
+      .poll(
+        async () => {
+          const state = await b.send(action.Status.make({ key: b.token }));
+
+          return WakeResult.guards.State(state) ? state.status?.active : null;
+        },
+        { timeout: 23000, intervals: [1000, 3000, 4000] },
+      )
+      .toBe(0);
+    const status = await b.send(action.Status.make({ key: b.token }));
+    expect(status).toMatchObject({ status: { runs: 0, cents: 0 } });
+    const next = await b.send(b.reserve);
+
+    if (!WakeResult.guards.Reserved(next)) throw new Error("Failed to recover a reservation");
+    expect(next.id).toBe(stale.id);
+    expect(next.claimId === stale.claimId).toBe(false);
+    const old = action.Begin.make({ key: a.token, id: stale.id, claimId: stale.claimId });
+    expect((await a.post(old)).status).toBe(409);
+  } finally {
+    await pilot.close();
+  }
+});

@@ -42,6 +42,10 @@ test("compiled discovery works without a runtime, terminal, project or default s
     expect(run("profiles", "--json")).toEqual({ code: 0, out: '{"ok":true,"data":[]}\n', err: "" });
     expect(run("hook", "--profile", "missing")).toEqual({ code: 0, out: "", err: "" });
     expect(run("tui", "--json").code).toBe(1);
+    const idle = run("daemon", "--once", "--json");
+    expect(idle.code).toBe(0);
+    expect(idle.err).toBe("");
+    expect(idle.out).toContain('"reason":"Disabled"');
   }));
 
 test("usage failures are a single safe JSON error on stderr", () =>

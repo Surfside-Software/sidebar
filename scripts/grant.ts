@@ -97,7 +97,11 @@ async function acquire(lock: string, signal: AbortSignal) {
 }
 
 function credential(stored: typeof Stored.Type) {
-  return { key: Redacted.make(stored.tokens.access_token), base: stored.origin };
+  return {
+    key: Redacted.make(stored.tokens.access_token),
+    base: stored.origin,
+    clientId: stored.clientId,
+  };
 }
 
 /** Serialize refresh across the stdio adapter and any simultaneous prompt hooks. */
@@ -132,7 +136,7 @@ export async function bearer(file: string, signal: AbortSignal) {
     if (!response.ok || Option.isNone(tokens)) throw new Error("Sign in again");
     await saveGrant(file, current.clientId, tokens.value, base);
 
-    return { key: Redacted.make(tokens.value.access_token), base };
+    return { key: Redacted.make(tokens.value.access_token), base, clientId: current.clientId };
   } finally {
     await rmdir(lock);
   }

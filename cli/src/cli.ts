@@ -6,6 +6,11 @@ const args = process.argv.slice(2);
 // Short-lived hooks should not initialize terminal services, OAuth discovery or MCP.
 if (args.length === 1 && args[0] === "--version") {
   console.log(packageJson.version);
+} else if (args.length === 1 && args[0] === "--local-acp-peer") {
+  const { localPeer } = await import("./responder/peer.ts");
+  await localPeer().catch(() => {
+    process.exitCode = 1;
+  });
 } else if (
   args[0] === "hook" &&
   (args.length === 1 || (args.length === 3 && args[1] === "--profile"))
