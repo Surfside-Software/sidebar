@@ -105,7 +105,7 @@ export function serviceDefinition(
       file,
       contents: [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+        '<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
         "<Triggers><LogonTrigger><Enabled>true</Enabled>" + user + "</LogonTrigger></Triggers>",
         '<Principals><Principal id="User">' +
           user +
