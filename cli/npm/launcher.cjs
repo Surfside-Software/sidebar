@@ -4,11 +4,11 @@ const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { createReadStream } = require("node:fs");
 const { dirname, join } = require("node:path");
-const { version, checksums } = require("./package.json");
+const { name: packageName, version, checksums } = require("./package.json");
 
 async function main() {
   const platform = process.platform + "-" + process.arch;
-  const name = "sidebar-run-" + platform;
+  const name = packageName + "-" + platform;
   const path = require.resolve(name + "/package.json");
   const pkg = require(path);
 

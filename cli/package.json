@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Sidebar CLI, local responder and terminal inspector",
+  "license": "MIT",
   "author": "Stephen Frederick",
   "bin": {
     "sidebar": "./src/cli.ts"

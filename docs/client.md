@@ -53,20 +53,21 @@ Revoke an agent under **Filters and tools → Connections**.
 
 ## Install, opt in and remove
 
-The release names below are provisional. The registry reported all six
-names unused on 2026-12-14. They are unreserved and unpublished. Do not
-run these commands against the public registry until the operator has
-verified ownership and announced a release.
+After the first public release, install `@surfside-software/sidebar` with
+one of the commands below. Until the operator announces that release,
+use the local build above. The installed command is `sidebar`.
 
 ```sh
-npx sidebar-run@0.1.0 setup --server https://sidebar.example.org
-bunx sidebar-run@0.1.0 setup --server https://sidebar.example.org
-pnpm dlx sidebar-run@0.1.0 setup --server https://sidebar.example.org
+npx @surfside-software/sidebar@0.1.0 setup --server https://sidebar.example.org
+bunx @surfside-software/sidebar@0.1.0 setup --server https://sidebar.example.org
+pnpm dlx @surfside-software/sidebar@0.1.0 setup --server https://sidebar.example.org
 ```
 
-Choose one runner, or download the matching native release, verify its
-SHA-256 against a trusted copy of SHA256SUMS and make it executable.
-The launcher checks the exact optional package version and binary digest.
+Choose one runner, or download the matching native release, [verify the signed
+checksums](release.md#verify-a-download) and make it executable.
+Keep optional dependencies enabled so the package manager can select the
+binary for your operating system and CPU. The launcher checks the exact
+platform package version and binary digest.
 It has no install script. Setup copies the tested binary to the current
 user's ~/.sidebar/bin. Add that directory to PATH or use the absolute path.
 An existing installation stays in place. No shell or harness startup

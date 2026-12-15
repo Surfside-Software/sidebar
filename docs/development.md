@@ -73,12 +73,11 @@ copy to verify rejection. No publishing credentials are required.
 The Native client workflow runs native tests on glibc Linux and macOS
 (x64 and arm64) and Windows x64. Manual runs collect the binaries, build
 an exact set of platform packages, and generate SHA256SUMS and npm
-tarballs. Choosing the draft option on main additionally requests the
-release environment and creates a GitHub draft. Do not approve, publish
-packages, expose a draft or release anything without authorization.
-Recheck namespace ownership, licensing, platform signing and the version
-before release. If approved, publish all five platform packages before
-the launcher. Verify the release digests over a trusted channel.
+tarballs. See the [release guide](release.md) for licensing, draft modes,
+Sigstore verification and npm staging. The launcher `@surfside-software/sidebar`
+pins five optional packages named `@surfside-software/sidebar-<os>-<cpu>`
+to its exact version. Separate packages let the package manager select
+one binary without an install script or a second download from GitHub.
 
 ## Optional end-to-end checks
 

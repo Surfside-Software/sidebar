@@ -249,7 +249,7 @@ answers.
 4. **Add opt-in wake.** Test consent, run budgets and loop prevention before
    allowing a local companion to start a responder.
 
-Before a public release, decide the open-source license, hosted quotas and pricing,
+Sidebar uses the MIT license. Before a public release, decide hosted quotas and pricing,
 retention defaults and support policy. Keep model hosting, cross-installation
 federation, a central document index and industry-specific integrations outside
 the pilot.

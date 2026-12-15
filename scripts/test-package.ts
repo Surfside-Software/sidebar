@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Schema } from "effect";
 import metadata from "../cli/package.json" with { type: "json" };
@@ -14,13 +14,14 @@ const run = promisify(execFile);
 const { version } = metadata;
 const modules = resolve("release", "v" + version, "npm");
 const directory = await mkdtemp(join(tmpdir(), "sidebar pack "));
-const packageName = "sidebar-run";
+const packageName = "@surfside-software/sidebar";
 const native = packageName + "-" + process.platform + "-" + process.arch;
 const packages = new Map<string, Uint8Array>();
 
 // Serve only these freshly packed tarballs to the package runners. No publishing or registry credentials.
 const registry = createServer((request, response) => {
-  const body = packages.get(request.url ?? "");
+  // Package managers send the scope separator as either a slash or %2f.
+  const body = packages.get((request.url ?? "").replace(/%2f/gi, "/"));
 
   if (request.method !== "GET" || !body) return response.writeHead(404).end();
   response.writeHead(200, {
@@ -68,9 +69,15 @@ try {
       await readFile(join(root, "package.json"), "utf8"),
     );
 
-    await run("npm", ["pack", root, "--ignore-scripts", "--silent"], options);
-    const tarball = "/" + name + "-" + version + ".tgz";
-    const bytes = await readFile(join(directory, tarball));
+    assert.equal(pkg.name, name);
+    assert.equal(pkg.license, "MIT");
+    assert.deepEqual(pkg.repository, {
+      type: "git",
+      url: "git+https://github.com/Surfside-Software/sidebar.git",
+    });
+    const packed = await run("npm", ["pack", root, "--ignore-scripts", "--silent"], options);
+    const tarball = "/" + name + "/-/" + basename(name) + "-" + version + ".tgz";
+    const bytes = await readFile(join(directory, packed.stdout.trim()));
     const integrity = "sha512-" + createHash("sha512").update(bytes).digest("base64");
     const manifest = { ...pkg, dist: { tarball: base + tarball, integrity } };
     packages.set(tarball, bytes);
@@ -110,6 +117,22 @@ try {
   }
 
   await run("npm", ["install", "--ignore-scripts", packageName + "@" + version], options);
+
+  for (const name of [packageName, native]) {
+    assert.equal(
+      await readFile(join(directory, "node_modules", name, "LICENSE"), "utf8"),
+      await readFile("LICENSE", "utf8"),
+    );
+  }
+
+  const notices = await readFile(
+    join(directory, "node_modules", native, "THIRD-PARTY-NOTICES.txt"),
+    "utf8",
+  );
+
+  assert.match(notices, /JavaScriptCore/);
+  assert.match(notices, /LICENSE-FFMPEG/);
+  assert.ok(!notices.includes(process.cwd()));
   const bin = join(directory, "node_modules", native, "sidebar");
   await chmod(bin, 0o700);
   await writeFile(bin, "#!/bin/sh\nexit 0\n");

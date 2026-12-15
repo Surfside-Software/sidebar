@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the tested version to GHCR with operator approval
+        description: Publish to GHCR and sign the digest in the public Sigstore log
         type: boolean
         default: false
 permissions:
@@ -25,6 +25,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - id: version
@@ -45,7 +46,11 @@ jobs:
         run: |
           if docker buildx imagetools inspect "$TAG" 2>errors; then exit 1; fi
           grep -Eq 'not found|manifest unknown' errors
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
       - uses: docker/build-push-action@v7
+        id: build
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -53,3 +58,10 @@ jobs:
           tags: ${{ steps.version.outputs.tag }}
           provenance: true
           sbom: true
+      - name: Sign and verify the multi-platform image by digest
+        env:
+          IMAGE: ghcr.io/surfside-software/sidebar@${{ steps.build.outputs.digest }}
+        run: |
+          cosign sign --yes "$IMAGE"
+          cosign verify --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$IMAGE"
