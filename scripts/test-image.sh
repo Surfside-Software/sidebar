@@ -16,10 +16,11 @@ check() {
   local address
   address=$(compose port sidebar 8787)
   [[ "$address" == 127.0.0.1:* ]]
-  curl -fsS "http://$address/healthz"
+  curl --noproxy '*' -fsS "http://$address/healthz"
+  curl --noproxy '*' -fsS -H 'Host: sidebar.example.invalid' "http://$address/mark.svg" | cmp public/mark.svg -
   for pair in '/api/workspace 404' '/pilot/workspace 401'; do
     read -r path code <<< "$pair"
-    test "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: sidebar.example.invalid' "http://$address$path")" = "$code"
+    test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' -H 'Host: sidebar.example.invalid' "http://$address$path")" = "$code"
   done
 }
 compose up -d --no-build --pull never --wait --wait-timeout 90
