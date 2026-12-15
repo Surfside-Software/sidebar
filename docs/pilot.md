@@ -51,7 +51,9 @@ approval check on a small example. Review every answer.
 
 A separate deterministic run used signed wake for the T3 adapter.
 Tampering failed signature verification. Duplicate deliveries led to a
-single model request. Other tests covered a lost connection, an occupied
+single model request. Three independent outbound companions recovered
+from a 503 during a polling cycle, each processing its queued question
+once without a client restart. Other tests covered a lost connection, an occupied
 callback port, missed events, concurrent devices, a crash before begin,
 a hard kill after begin, missing evidence, invented quotes, budget and
 time limits, pause, revocation and independent servers in one client home.
@@ -60,13 +62,14 @@ See [Executor compatibility](events.md#compatibility-observed-on-december-15-202
 ### Startup measurements
 
 The Linux x64 executable built with Bun 1.4.4 occupied 124,758,192 bytes.
-Each row uses 30 fresh processes on one machine, with the executable
-already on disk. Network latency to a remote installation is additional.
+We timed two batches of 30 fresh processes per case on one machine
+with the executable already on disk. The ranges show the two batch results.
+Network latency to a remote installation is additional.
 
-| Prompt hook              | Median |    p95 |
-| ------------------------ | -----: | -----: |
-| Unpaired with empty home |  84 ms |  94 ms |
-| Paired over loopback     | 101 ms | 116 ms |
+| Prompt hook              |     Median |        p95 |
+| ------------------------ | ---------: | ---------: |
+| Unpaired with empty home |   84–99 ms |  94–127 ms |
+| Paired over loopback     | 101–107 ms | 116–118 ms |
 
 ## December 14, 2026
 

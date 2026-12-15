@@ -133,6 +133,15 @@ transport requests may also count toward usage. Each workspace can send
 hour and 50 per installation per day. Repeated verification and client
 registration are bounded separately.
 
+After backoff each idle companion normally sends three requests per
+minute. Status and unresolved-work reconciliation count once each,
+while an MCP poll also checks the connection. That uses four workspace
+accesses per companion, about 100 per minute for 25 quiet responders.
+Allow extra capacity for discovery, subscription renewals, prompt hooks,
+interactive traffic and a heartbeat about once per second for each
+active run. If a heartbeat cannot confirm permission, the companion
+stops the run. Keep concurrency low on a busy installation.
+
 The design scans a small workspace's threads for search and inbox views.
 Measure cost, storage growth and concurrent access with pilot traffic
 before increasing these limits.
