@@ -125,14 +125,55 @@ try {
     );
   }
 
+  assert.equal(
+    await readFile(join(directory, "node_modules", native, "RELINKING.md"), "utf8"),
+    await readFile("cli/licenses/RELINKING.md", "utf8"),
+  );
+
   const notices = await readFile(
     join(directory, "node_modules", native, "THIRD-PARTY-NOTICES.txt"),
     "utf8",
   );
 
   assert.match(notices, /JavaScriptCore/);
+  assert.match(notices, /d6375c72affe0f70222cdcb45012b10f0bf3a9d5/);
+  assert.match(notices, /05f0fafaa3be31e31d7b4b5c17dc60f62c991171/);
   assert.match(notices, /LICENSE-FFMPEG/);
+  assert.match(notices, /8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e/);
+  assert.match(notices, /@modelcontextprotocol\/sdk/);
+  assert.match(notices, /pkce-challenge/);
+  assert.match(notices, /zod — LICENSE/);
   assert.ok(!notices.includes(process.cwd()));
+
+  // Confirm every npm package actually bundled into the CLI has a notice entry.
+  const bundleAudit = await run(
+    "bun",
+    [
+      "-e",
+      [
+        'const res = await Bun.build({ entrypoints: ["cli/src/cli.ts"], target: "bun", metafile: true,',
+        '  external: ["@opentui/core-darwin-x64","@opentui/core-darwin-arm64","@opentui/core-linux-arm64","@opentui/core-linux-x64-musl","@opentui/core-linux-arm64-musl","@opentui/core-win32-x64","@opentui/core-win32-arm64"],',
+        '  define: { "process.env.OPENTUI_LIBC": JSON.stringify("glibc") } });',
+        "const pkgs = new Set();",
+        "for (const input of Object.keys(res.metafile?.inputs ?? {})) {",
+        "  const m = input.match(/node_modules\\/\\.pnpm\\/[^/]+\\/node_modules\\/((?:@[^/]+\\/)?[^/]+)/);",
+        "  if (m) pkgs.add(m[1]);",
+        "}",
+        "console.log(JSON.stringify([...pkgs].sort()));",
+      ].join(" "),
+    ],
+    { cwd: process.cwd(), env, timeout: 60000 },
+  );
+
+  const bundled = Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.String)))(
+    bundleAudit.stdout.trim(),
+  );
+
+  for (const pkg of bundled) {
+    const expected = pkg.startsWith("@opentui/core-") ? "@opentui/core native libraries" : pkg;
+    assert.ok(notices.includes(expected + " — "), "Missing notice for bundled package " + pkg);
+  }
+
   const bin = join(directory, "node_modules", native, "sidebar");
   await chmod(bin, 0o700);
   await writeFile(bin, "#!/bin/sh\nexit 0\n");
