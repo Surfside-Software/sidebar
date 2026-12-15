@@ -84,6 +84,11 @@ const MemberRequest = Schema.Union([
     feedback: Schema.optionalKey(FeedbackReview),
   }),
   Schema.Struct({
+    kind: Schema.Literal("presence"),
+    owner: Address,
+    clientId: Schema.String,
+  }),
+  Schema.Struct({
     kind: Schema.Literal("wake"),
     owner: Address,
     clientId: Schema.String,
@@ -414,9 +419,15 @@ export class Workspace extends DurableObject {
 
     if (!grant || !Schema.is(Address)(grant.address)) return denied("Access denied", 403);
 
-    if (input.kind === "event" || input.kind === "wake") {
+    if (input.kind === "event" || input.kind === "wake" || input.kind === "presence") {
       if (!this.connections().some((entry) => entry.enabled && entry.client === grant.address))
         return denied("Access denied", 403);
+
+      if (input.kind === "presence") {
+        if (this.preferences(grant.address).notices) this.wake.live(grant.address, now);
+
+        return new Response(null, { status: 204 });
+      }
 
       if (input.kind === "wake")
         return this.wake.act(grant.address, input.operation, now, people, channels);

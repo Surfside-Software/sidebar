@@ -1,4 +1,5 @@
-import { Effect, Schema } from "effect";
+import { Effect, Redacted, Schedule, Schema } from "effect";
+import { bearer } from "../../scripts/grant.ts";
 import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { delimiter, isAbsolute, join } from "node:path";
@@ -91,6 +92,29 @@ export function detect() {
   };
 }
 
+/** Advertise only eligible foreground sessions. No inbox read, notice offer or claim. */
+const presence = (profile: Selection) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const { key, base } = await bearer(profile.file, signal);
+
+      const response = await fetch(base + "/api/v1/presence", {
+        method: "POST",
+        redirect: "error",
+        headers: { authorization: "Bearer " + Redacted.value(key) },
+        signal,
+      });
+
+      await response.body?.cancel();
+    },
+    catch: () => unavailable("Session presence unavailable."),
+  }).pipe(
+    Effect.timeout("4 seconds"),
+    Effect.ignore,
+    Effect.repeat(Schedule.spaced("30 seconds")),
+    Effect.forkScoped,
+  );
+
 export const launch = (profile: Selection, host: Host, quiet: boolean, args: readonly string[]) =>
   Effect.gen(function* () {
     yield* describeProfile(profile);
@@ -100,16 +124,19 @@ export const launch = (profile: Selection, host: Host, quiet: boolean, args: rea
     if (!program) return yield* unavailable("Install the selected harness first.");
     yield* install(profile);
     const selected = ["--profile", profile.name];
+    const live = !quiet && enabled.includes(host);
 
     const settings = yield* Effect.try({
       try: () =>
         sessionSettings(
           host,
           { command: profile.bin, args: ["mcp", ...selected] },
-          !quiet && enabled.includes(host) ? [profile.bin, "hook", ...selected] : undefined,
+          live ? [profile.bin, "hook", ...selected] : undefined,
         ),
       catch: () => invalid("The installation path cannot be quoted for this host."),
     });
+
+    if (live) yield* presence(profile);
 
     return yield* Effect.tryPromise({
       try: async (signal) => {
@@ -124,4 +151,4 @@ export const launch = (profile: Selection, host: Host, quiet: boolean, args: rea
       },
       catch: () => unavailable("Could not run the selected harness."),
     });
-  });
+  }).pipe(Effect.scoped);

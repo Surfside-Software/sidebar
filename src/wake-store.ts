@@ -502,16 +502,17 @@ export class WakeStore {
       return conflict();
     }
 
+    // A foreground session or explicit read can take over while the responder is starting.
+    const busy = this.busy(thread, row.owner, now);
+
+    if (busy) {
+      this.stop(row, now, busy, true);
+
+      return conflict();
+    }
+
     if (WakeAction.guards.Begin(input)) {
       if (row.state !== "reserved") return conflict();
-      const busy = this.busy(thread, row.owner, now);
-
-      if (busy) {
-        this.stop(row, now, busy, true);
-
-        return conflict();
-      }
-
       const expires = now + current.policy.limits.seconds * 1000;
       this.sql.exec(
         "UPDATE wake_runs SET state='active',started=?,deadline=?,until=? WHERE claimId=?",

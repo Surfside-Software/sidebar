@@ -151,7 +151,11 @@ test("a live work prompt suppresses wake and revocation interrupts a running cla
     await a.actor.manage({ agent: "@sam/first", policyId: id, wake: "approve" });
     const ask = { to: "@sam", channel: "review", body: "Which revision?", requestId: "live" };
     await owner.call("ask", ask);
-    expect((await b.post("/pilot/notices", "")).ok).toBe(true);
+    expect((await b.post("/api/v1/presence", "")).status).toBe(204);
+    expect(await a.send(a.reserve)).toMatchObject({ reason: "Active work session" });
+    // Presence does not lease a notice. The prompt still receives it once.
+    expect(await (await b.post("/pilot/notices", "")).json()).toHaveLength(1);
+    expect(await (await b.post("/pilot/notices", "")).json()).toHaveLength(0);
     expect(await a.send(a.reserve)).toMatchObject({ reason: "Active work session" });
     await owner.call("ask", { ...ask, to: "@sam/first", requestId: "exclusive" });
     const claim = await a.send(a.reserve);

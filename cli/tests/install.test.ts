@@ -101,7 +101,7 @@ test.skipIf(process.platform !== "linux")(
       await writeFile(
         grant,
         JSON.stringify({
-          origin: "https://local.invalid",
+          origin: "http://127.0.0.1:1",
           clientId: "local",
           expires: 0,
           tokens: { access_token: "synthetic", refresh_token: "synthetic", expires_in: 60 },
