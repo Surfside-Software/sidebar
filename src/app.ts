@@ -2,6 +2,7 @@ import { Effect, Layer, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { Button } from "effect/ui/kit";
+import type { WakeStatus } from "./wake.ts";
 import { InspectorAction, Snapshot } from "./agents.ts";
 import { isSample } from "./sample.ts";
 import { RequestRejected, submit, workspace } from "./api.ts";
@@ -756,6 +757,73 @@ function traces(h: H, model: Model, rows: ReadonlyArray<Thread>) {
     );
 }
 
+function responder(h: H, agent: string, status: WakeStatus) {
+  const { policy, id, state, reason, active, runs, cents } = status;
+  const { hours, limits } = policy;
+
+  const decision = (wake: "approve" | "disable" | "pause") =>
+    Msg.Acted({ access: { agent, policyId: id, wake } });
+
+  return h.div.class("responder").children(
+    h.strong("Wake · " + state + " · " + reason),
+    h.p(
+      "Private drafts only. " +
+        policy.engine.toUpperCase() +
+        " with " +
+        policy.sources +
+        " approved sources. Match the policy code " +
+        policy.fingerprint.slice(0, 12) +
+        " with the local client.",
+    ),
+    h.p(
+      "From " +
+        policy.senders.join(", ") +
+        " in " +
+        policy.channels.map((channel) => "#" + channel).join(", ") +
+        ". Topics · " +
+        (policy.topics.join(", ") || "all") +
+        ". Look back " +
+        policy.lookbackHours +
+        " hours.",
+    ),
+    h.p(
+      hours.days.map((day) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day]).join(", ") +
+        " · " +
+        hours.start +
+        "–" +
+        hours.end +
+        " " +
+        hours.zone +
+        " · " +
+        limits.seconds +
+        "s and " +
+        limits.perRunCents +
+        "¢ per run.",
+    ),
+    h.p(
+      active +
+        "/" +
+        limits.concurrency +
+        " active · " +
+        runs +
+        "/" +
+        limits.runsPerDay +
+        " runs · " +
+        cents +
+        "/" +
+        limits.dailyCents +
+        "¢ reserved over 24 hours.",
+    ),
+    h.div.children(
+      state === "pending" && Button(h, { onPress: decision("approve") }).children("Approve wake"),
+      state === "on" && Button(h, { onPress: decision("pause") }).children("Pause wake"),
+      Button(h, { onPress: decision("disable") })
+        .class("secondary")
+        .children("Disable wake"),
+    ),
+  );
+}
+
 function connections(h: H, model: Model) {
   return h.main
     .key("connections")
@@ -772,7 +840,7 @@ function connections(h: H, model: Model) {
             : "No MCP clients have contacted this workspace yet.",
       ),
       model.error && h.p.attr("role", "alert").children(model.error),
-      model.connections.map(({ client, enabled, lastSeen }) =>
+      model.connections.map(({ client, enabled, lastSeen, wake }) =>
         h.section
           .key(client)
           .class("connection")
@@ -788,6 +856,7 @@ function connections(h: H, model: Model) {
             Button(h, { onPress: Msg.InspectedOwner({ owner: client }) })
               .class("secondary")
               .children("View activity", icon(h, "arrow")),
+            model.owner && enabled && wake && responder(h, client, wake),
           ),
       ),
     );
