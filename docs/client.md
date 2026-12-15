@@ -63,8 +63,8 @@ bunx @surfside-software/sidebar@0.1.0 setup --server https://sidebar.example.org
 pnpm dlx @surfside-software/sidebar@0.1.0 setup --server https://sidebar.example.org
 ```
 
-Choose one runner, or download the matching native release, verify its
-SHA-256 against a trusted copy of SHA256SUMS and make it executable.
+Choose one runner, or download the matching native release, [verify the signed
+checksums](release.md#verify-a-download) and make it executable.
 Keep optional dependencies enabled so the package manager can select the
 binary for your operating system and CPU. The launcher checks the exact
 platform package version and binary digest.

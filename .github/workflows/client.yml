@@ -3,10 +3,16 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      draft:
-        description: Assemble a private GitHub release draft for this version
-        type: boolean
-        default: false
+      mode:
+        description: Signing logs public metadata. First npm staging creates public placeholders.
+        type: choice
+        required: true
+        default: assemble
+        options:
+          - assemble
+          - private-draft
+          - signed-draft
+          - signed-draft-and-stage-npm
 permissions:
   contents: read
 jobs:
@@ -45,6 +51,7 @@ jobs:
           mkdir native
           cp release/v*/sidebar-${{ matrix.platform }}* native/
           cp release/v*/SHA256SUMS native/${{ matrix.platform }}.sha256
+          cp release/v*/THIRD-PARTY-NOTICES.txt native/${{ matrix.platform }}.notices
       - if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v6
         with:
@@ -78,38 +85,97 @@ jobs:
           cp native/sidebar-* "release/v$version/"
           pnpm package:client --assemble
           diff <(sort native/*.sha256) <(sort "release/v$version/SHA256SUMS")
+          # Ship one common notice file only if it covers every native build.
+          for notices in native/*.notices; do
+            diff --strip-trailing-cr "$notices" "release/v$version/THIRD-PARTY-NOTICES.txt"
+          done
           for folder in "./release/v$version/npm/@surfside-software/"*; do
             npm pack "$folder" --ignore-scripts --pack-destination release
           done
-          sha256sum release/*.tgz > release/packages.sha256
+          (cd release && sha256sum ./*.tgz > packages.sha256)
+          (cd "release/v$version" && sha256sum LICENSE THIRD-PARTY-NOTICES.txt >> SHA256SUMS)
       - uses: actions/upload-artifact@v6
         with:
           name: release
           path: |
             release/v*/sidebar-*
             release/v*/SHA256SUMS
+            release/v*/LICENSE
+            release/v*/THIRD-PARTY-NOTICES.txt
             release/*.tgz
             release/packages.sha256
           if-no-files-found: error
           retention-days: 7
   draft:
     needs: assemble
-    if: inputs.draft && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (inputs.mode == 'private-draft' || startsWith(inputs.mode, 'signed-draft'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
     environment: release
     steps:
       - uses: actions/download-artifact@v7
         with:
           name: release
           path: release
-      - env:
+      - name: Verify release contents
+        run: |
+          cd release
+          sha256sum --check packages.sha256
+          cd v*/
+          sha256sum --check SHA256SUMS
+      - if: startsWith(inputs.mode, 'signed-draft')
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Sign and verify both manifests with the workflow identity
+        if: startsWith(inputs.mode, 'signed-draft')
+        run: |
+          for file in release/v*/SHA256SUMS release/packages.sha256; do
+            cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"
+            cosign verify-blob --bundle "$file.sigstore.json" \
+              --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$file"
+          done
+      - name: Create a draft for human review
+        env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum --check release/packages.sha256
           cd release/v*/
-          sha256sum --check SHA256SUMS
           version=$(basename "$PWD")
+          shopt -s nullglob
           gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-            --title "Sidebar $version" --generate-notes sidebar-* SHA256SUMS
+            --title "Sidebar $version" --generate-notes sidebar-* LICENSE THIRD-PARTY-NOTICES.txt \
+            SHA256SUMS ../packages.sha256 *.sigstore.json ../*.sigstore.json
+
+  stage-npm:
+    needs: draft
+    if: inputs.mode == 'signed-draft-and-stage-npm' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.14.0
+          package-manager-cache: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: release
+          path: release
+      - name: Stage the exact six reviewed tarballs for npm approval
+        run: |
+          cd release
+          sha256sum --check packages.sha256
+          cd v*/
+          version=${PWD##*/v}
+          cd ..
+          prefix=./surfside-software-sidebar
+          packages=( "$prefix"-{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64}-"$version.tgz" "$prefix-$version.tgz" )
+          sha256sum "${packages[@]}" | sort | diff - <(sort packages.sha256)
+          for package in "${packages[@]}"; do
+            npm stage publish "$package" --access public --ignore-scripts
+          done

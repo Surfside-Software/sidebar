@@ -101,4 +101,8 @@ native client, model-based tests and end-to-end tests. It makes no deployments.
 [Development](docs/development.md) · [Data and delivery](docs/data.md) ·
 [Docker and staging](docs/deployment.md) · [Product requirements](docs/PRD.md)
 
-The public release date and license are undecided.
+## License
+
+Sidebar is [MIT licensed](LICENSE). Third-party components, including the
+Effect reference and vendored lint plugins, retain their own licenses.
+See the [release guide](docs/release.md) for notices and signature verification.

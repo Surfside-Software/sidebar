@@ -147,7 +147,8 @@ sidebar serve --image sidebar:local --config "$HOME/sidebar.env"
 
 With no image flag, the client looks for a local copy of the GHCR
 image with the same version. There is no published image from this change. After an
-approved release, set SIDEBAR_IMAGE to a pinned tag or digest and run
+approved release, [verify the signed image](release.md#verify-a-download),
+set SIDEBAR_IMAGE to that digest-qualified image reference and run
 `docker compose -f compose.yaml -f compose.image.yaml up -d --wait`.
 This requires Compose 2.24.4+ and replaces the build context. Use both
 files for subsequent commands. To upgrade, stop, export, retain the
