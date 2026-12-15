@@ -8,6 +8,11 @@ import { call, request } from "./client.ts";
 import { ClientFailure, invalid, unavailable } from "./failure.ts";
 import { inspect, lines } from "./inspect.ts";
 import { installationPaths, profiles, select } from "./profiles.ts";
+import { doctor } from "./doctor.ts";
+import { configureHooks, hooks, launch } from "./harness.ts";
+import { install } from "./install.ts";
+import { uninstall } from "./lifecycle.ts";
+import { service } from "./service.ts";
 import { setup } from "./setup.ts";
 
 const root = Command.make("sidebar").pipe(
@@ -41,8 +46,10 @@ const onboard = Command.make(
   "setup",
   {
     server: Flag.String("server").pipe(Flag.optional),
+    hooks: Flag.String("hooks").pipe(Flag.withDefault("")),
+    service: Flag.Boolean("service").pipe(Flag.withDefault(false)),
   },
-  ({ server }) =>
+  ({ server, hooks, service }) =>
     Effect.gen(function* () {
       const { profile, json } = yield* options;
 
@@ -50,9 +57,22 @@ const onboard = Command.make(
         profile,
         Option.getOrElse(server, () => ""),
         json,
+        hooks,
+        service,
       );
 
-      yield* report(json, info, () => "Sidebar connected.");
+      yield* report(json, info, (state) =>
+        [
+          "Sidebar connected. Installed in ~/.sidebar/bin.",
+          "Detected: " +
+            (Object.entries(state.harnesses)
+              .flatMap(([name, host]) => (host.installed ? [name] : []))
+              .join(", ") || "no supported hosts"),
+          "Prompt notices: " + (state.hooks.join(", ") || "off"),
+          "Login service: " + (state.service ? "installed" : "off") + ". Wake: off.",
+          "Use sidebar status --profile " + state.profile + " to check the connection.",
+        ].join("\n"),
+      );
     }),
 ).pipe(
   Command.withDescription(
@@ -172,15 +192,135 @@ const tui = Command.make("tui", {}, () =>
   }),
 ).pipe(Command.withDescription("Inspect connection status in this terminal."));
 
-const commands = [onboard, list, status, agents, execute, mcp, hook, tui] as const;
+const diagnose = Command.make("doctor", {}, () =>
+  Effect.gen(function* () {
+    const { profile, json } = yield* options;
+    const info = yield* doctor(profile);
+    yield* report(json, info, pretty);
+  }),
+).pipe(Command.withDescription("Check the local installation, available harnesses and grant."));
+
+const local = Command.make("install", {}, () =>
+  Effect.gen(function* () {
+    const { profile, json } = yield* options;
+    const info = yield* install(profile);
+    yield* report(
+      json,
+      info,
+      (value) => "Sidebar " + value.version + " installed in ~/.sidebar/bin.",
+    );
+  }),
+).pipe(Command.withDescription("Install this executable at a stable location for this user."));
+
+const update = Command.make(
+  "update",
+  {
+    release: Flag.String("release"),
+    sha256: Flag.String("sha256"),
+    from: Flag.String("from").pipe(Flag.withDefault("")),
+  },
+  (upgrade) =>
+    Effect.gen(function* () {
+      const { profile, json } = yield* options;
+      const info = yield* install(profile, upgrade);
+      yield* report(
+        json,
+        info,
+        (value) =>
+          "Installed Sidebar " +
+          value.version +
+          ". Restart work sessions and services to pick up changes.",
+      );
+    }),
+).pipe(
+  Command.withDescription("Verify and install a versioned release. Use --from for a local binary."),
+);
+
+const remove = Command.make(
+  "uninstall",
+  { all: Flag.Boolean("all").pipe(Flag.withDefault(false)) },
+  ({ all }) =>
+    Effect.gen(function* () {
+      const { profile, json } = yield* options;
+      const info = yield* uninstall(profile, all);
+      yield* report(json, info, () => "Removed Sidebar. Profile grants retained.");
+    }),
+).pipe(Command.withDescription("Remove services, hooks and binary for all profiles with --all."));
+
+const manageHooks = Command.make(
+  "hooks",
+  { enable: Flag.String("enable").pipe(Flag.optional) },
+  ({ enable }) =>
+    Effect.gen(function* () {
+      const { profile, json } = yield* options;
+
+      const enabled = yield* Option.isSome(enable)
+        ? configureHooks(profile, enable.value)
+        : hooks(profile);
+
+      yield* report(
+        json,
+        { enabled },
+        (result) => "Work session notices: " + (result.enabled.join(", ") || "off"),
+      );
+    }),
+).pipe(Command.withDescription("Show notices or set --enable codex,claude or --enable none."));
+
+const login = Command.make("service", { action: Argument.String("action") }, ({ action }) =>
+  Effect.gen(function* () {
+    const { profile, json } = yield* options;
+    const result = yield* service(profile, action);
+    yield* report(json, result, (value) =>
+      value.registered ? "Login service registered." : "Login service absent.",
+    );
+  }),
+).pipe(Command.withDescription("Install, remove or check status of this profile’s login service."));
+
+const work = (host: "codex" | "claude") =>
+  Command.make(
+    host,
+    {
+      quiet: Flag.Boolean("no-notices").pipe(Flag.withDefault(false)),
+      args: Argument.variadic(Argument.String("arguments")),
+    },
+    ({ quiet, args }) =>
+      Effect.gen(function* () {
+        const { profile, json } = yield* options;
+
+        if (json) return yield* invalid("Launch work sessions without --json.");
+        process.exitCode = yield* launch(profile, host, quiet, args);
+      }),
+  ).pipe(Command.withDescription("Launch a scoped work session. Pass host flags after --."));
+
+const commands = [
+  onboard,
+  list,
+  status,
+  agents,
+  diagnose,
+  execute,
+  mcp,
+  hook,
+  manageHooks,
+  work("codex"),
+  work("claude"),
+  login,
+  local,
+  update,
+  remove,
+  tui,
+] as const;
+
 const cli = root.pipe(Command.withSubcommands([...commands, schema]));
 
 /** Preserve protocol-only stdout. JSON errors are single redacted documents on stderr. */
 export function run(args: string[]) {
-  const json = args.includes("--json") || args.includes("--json=true");
+  const end = args.indexOf("--");
+  const flags = end === -1 ? args : args.slice(0, end);
+  const json = flags.includes("--json") || flags.includes("--json=true");
 
   const program = Command.runWith(cli, { version: packageJson.version, renderErrors: false })(
-    args.map((arg) => (arg === "--json" ? "--json=true" : arg)),
+    args.map((arg, i) => (i < flags.length && arg === "--json" ? "--json=true" : arg)),
   ).pipe(
     Effect.provide(
       CliConfig.layer({ builtIns: [GlobalFlag.Version, GlobalFlag.Help, GlobalFlag.Completions] }),

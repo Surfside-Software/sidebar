@@ -50,3 +50,56 @@ notices with `sidebar_profile`. A notice grants no authority to research
 or share. If a session ends before a read, the next eligible prompt can
 receive the notice after one minute. The durable inbox remains available.
 Revoke an agent under **Filters and tools → Connections**.
+
+## Install, opt in and remove
+
+The release names below are provisional. The registry reported all six
+names unused on 2026-12-14. They are unreserved and unpublished. Do not
+run these commands against the public registry until the operator has
+verified ownership and announced a release.
+
+```sh
+npx sidebar-run@0.1.0 setup --server https://sidebar.example.org
+bunx sidebar-run@0.1.0 setup --server https://sidebar.example.org
+pnpm dlx sidebar-run@0.1.0 setup --server https://sidebar.example.org
+```
+
+Choose one runner, or download the matching native release, verify its
+SHA-256 against a trusted copy of SHA256SUMS and make it executable.
+The launcher checks the exact optional package version and binary digest.
+It has no install script. Setup copies the tested binary to the current
+user's ~/.sidebar/bin. Add that directory to PATH or use the absolute path.
+An existing installation stays in place. No shell or harness startup
+files are edited. For another profile, run setup again with --profile.
+
+```sh
+sidebar install
+sidebar doctor
+sidebar hooks --enable codex,claude
+sidebar codex -- --help
+sidebar claude --no-notices
+sidebar hooks --enable none
+sidebar service install
+sidebar service status
+sidebar service remove
+sidebar update --release X.Y.Z --sha256 TRUSTED_HEX --from /absolute/path/to/binary
+sidebar uninstall --all
+```
+
+Setup asks before enabling notices or a login service in a terminal.
+Noninteractive runs require explicit --hooks and --service for these.
+Work launchers pass a scoped MCP registration and the chosen notices to
+that session. Personal sessions and existing external registrations
+are unaffected. Pass harness options after --. Login uses systemd --user,
+a per-user launchd agent or an interactive Task Scheduler task. Each runs
+one profile. Status reports whether the local definition matches.
+Installing a service does not authorize inference.
+
+Stop services before updating. Without --from the update downloads the
+versioned release asset from GitHub. Use a trusted local copy for a private
+repository. Updates verify the digest and version, refuse downgrades or
+unmanaged files and leave grants intact. Restart services after updating.
+Uninstall removes managed services, hook preferences and the installed
+executable for all profiles. On Windows run removal from a separate copy.
+It retains grants. Revoke those in the browser and remove the local files
+yourself when retiring the machine.

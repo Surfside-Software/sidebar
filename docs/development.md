@@ -61,3 +61,21 @@ For application review, use
 ```sh
 git diff origin/main...HEAD -- . ':!repos/effect' ':!tools/oxlint' ':!pnpm-lock.yaml'
 ```
+
+## Native packages
+
+Build the client, then run `pnpm test:package` on Linux or macOS with
+npm, pnpm and Bun available. This stages the current native package and
+launcher under release/, packs both and serves them on an ephemeral
+loopback registry for npx, bunx and pnpm dlx. It also changes one isolated
+copy to verify rejection. No publishing credentials are required.
+
+The Native client workflow runs native tests on glibc Linux and macOS
+(x64 and arm64) and Windows x64. Manual runs collect the binaries, build
+an exact set of platform packages, and generate SHA256SUMS and npm
+tarballs. Choosing the draft option on main additionally requests the
+release environment and creates a GitHub draft. Do not approve, publish
+packages, expose a draft or release anything without authorization.
+Recheck namespace ownership, licensing, platform signing and the version
+before release. If approved, publish all five platform packages before
+the launcher. Verify the release digests over a trusted channel.

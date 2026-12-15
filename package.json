@@ -20,7 +20,9 @@
     "check": "vp check && tsc --noEmit && pnpm --dir cli check",
     "build:client": "pnpm --dir cli build",
     "test:auth": "pnpm build && pnpm build:client && playwright test tests/e2e/pilot.spec.ts tests/e2e/hosted.spec.ts tests/e2e/standalone.spec.ts",
-    "cli": "pnpm --dir cli start"
+    "cli": "pnpm --dir cli start",
+    "package:client": "node scripts/package-client.ts",
+    "test:package": "pnpm package:client && node scripts/test-package.ts"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "1.7.30",

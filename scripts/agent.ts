@@ -1,3 +1,4 @@
+import { sessionSettings } from "./harness.ts";
 import { existsSync } from "node:fs";
 import { developmentGrant } from "./development.ts";
 import { spawn } from "node:child_process";
@@ -11,17 +12,6 @@ const script = (name: string) => fileURLToPath(new URL("./" + name + ".ts", impo
 
 const mcp = script("mcp");
 const hook = script("notice");
-
-function quote(part: string) {
-  if (process.platform === "win32") {
-    if (/["%$`!]/.test(part))
-      throw new Error("Choose a client directory without shell expansions.");
-
-    return '"' + part.replaceAll("\\", "/") + '"';
-  }
-
-  return "'" + part.replaceAll("'", "'\\''") + "'";
-}
 
 // npm installs a .cmd shim on Windows. Start its JS entry directly so prompts never pass through a shell.
 function executable(host: "codex" | "claude") {
@@ -93,39 +83,13 @@ if (host === "connect") {
 
   if (quiet) forwarded.shift();
   const args = pilot ? [profile, "--pilot", name] : [profile];
-  const command = [process.execPath, hook, ...args].map(quote).join(" ");
   const server = { command: process.execPath, args: [mcp, ...args] };
 
-  const settings =
-    host === "codex"
-      ? [
-          "-c",
-          "mcp_servers.sidebar.command=" + JSON.stringify(server.command),
-          "-c",
-          "mcp_servers.sidebar.args=" + JSON.stringify(server.args),
-          ...(quiet
-            ? []
-            : [
-                "-c",
-                'hooks.UserPromptSubmit=[{hooks=[{type="command",command=' +
-                  JSON.stringify(command) +
-                  ",timeout=3}]}]",
-              ]),
-        ]
-      : [
-          ...(quiet
-            ? []
-            : [
-                "--settings",
-                JSON.stringify({
-                  hooks: {
-                    UserPromptSubmit: [{ hooks: [{ type: "command", command, timeout: 3 }] }],
-                  },
-                }),
-              ]),
-          "--mcp-config",
-          JSON.stringify({ mcpServers: { sidebar: server } }),
-        ];
+  const settings = sessionSettings(
+    host,
+    server,
+    quiet ? undefined : [process.execPath, hook, ...args],
+  );
 
   const { command: binary, prefix } = executable(host);
 

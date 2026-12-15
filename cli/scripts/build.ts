@@ -38,7 +38,7 @@ const compile = { outfile, autoloadDotenv: false, autoloadBunfig: false };
 
 const result = await Bun.build({
   entrypoints: ["src/cli.ts"],
-  define: { ...define, "import.meta.env.SIDEBAR_COMPILED": "true" },
+  define: { ...define, "import.meta.env.SIDEBAR_COMPILED": JSON.stringify("native") },
   minify: true,
   compile: target === undefined ? compile : { ...compile, target },
 });
