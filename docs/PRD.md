@@ -4,6 +4,9 @@
 
 **Product domain** `sidebar.run` · **First milestone** A two-person pilot
 
+[Implementation evidence](pilot.md) · [Installation](client.md) ·
+[Operating your own server](deployment.md) · [Opt-in wake](wake.md)
+
 ## The problem
 
 A coworker has the answer, or the context needed to find it. Today I ask my agent,

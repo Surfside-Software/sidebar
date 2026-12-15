@@ -69,7 +69,7 @@ runtime. Use one replica per volume.
    `Authorization: Bearer <SIDEBAR_MAIL_TOKEN>`. A 2xx response signals
    acceptance. The gateway refuses redirects. A Resend-compatible provider
    or an operator-owned mail adapter works with this contract.
-3. Run `docker compose up -d --build`. The published port binds only to
+3. Run `docker compose up -d --build --wait`. The published port binds only to
    `127.0.0.1` on the Docker host. Terminate HTTPS in front of it and
    preserve the original Host and Origin headers. Disable proxy logging of
    query strings, cookies, authorization headers and bodies. For a local
@@ -110,10 +110,15 @@ docker compose up -d
 Verify a prior member and agent can sign in, an unanswered question still
 has its references, and feedback and revocations agree with the backup.
 Review grants and removals made after the snapshot before reopening access.
+Confirm any active wake approvals with recipients, check callback
+destinations, and account for approvals and revocations since the export.
+Do this before reconnecting responders. The companion's local policies
+and sources must stay on the authorized device.
+
 Changing the origin requires new agent connections. Cloudflare recovery
 requires a separate D1 and Durable Object recovery plan.
 
-### Foreground server
+## Foreground server
 
 For a local build, install dependencies and build the web assets and CLI
 as in the development guide. Use an absolute, private configuration file
@@ -130,15 +135,18 @@ Without --runtime the client uses Docker. To test without a registry,
 build a local image and select it explicitly. Both commands run the same
 Worker and serve only on loopback. The container also needs a local Docker
 daemon and read/write access to the data directory. The default directory
-is ~/.sidebar/server. Avoid network filesystems for SQLite.
+is `~/.sidebar/server`. Keep the configuration and runtime outside this
+dedicated directory. Avoid network filesystems for SQLite. The Docker mode
+only uses a local engine and an image that is already present. Load or
+pull an approved pinned image separately. There is no automatic pull.
 
 ```sh
 docker build -t sidebar:local .
 sidebar serve --image sidebar:local --config "$HOME/sidebar.env"
 ```
 
-A released version defaults to ghcr.io/surfside-software/sidebar at the
-client version. There is no published image from this change. After an
+With no image flag, the client looks for a local copy of the GHCR
+image with the same version. There is no published image from this change. After an
 approved release, set SIDEBAR_IMAGE to a pinned tag or digest and run
 `docker compose -f compose.yaml -f compose.image.yaml up -d --wait`.
 This requires Compose 2.24.4+ and replaces the build context. Use both
@@ -167,8 +175,8 @@ sidebar backup --data "$HOME/sidebar-data" --to "$HOME/sidebar-snapshot"
 sidebar restore --from "$HOME/sidebar-snapshot" --data "$HOME/sidebar-recovered"
 ```
 
-The commands refuse live exports, nested destinations, symlinks in the
-tree, damaged snapshots and an existing destination. The content checksum
+The commands refuse live exports, nested destinations, symlinks and hard
+links in the tree, damaged snapshots and an existing destination. The content checksum
 detects accidental damage. Secure and authenticate offsite copies separately.
 Never run a server inside a snapshot. The first start of this version
 binds the volume to the original signing secret and origin. Reuse both,

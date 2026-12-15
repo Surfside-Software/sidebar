@@ -92,14 +92,25 @@ Work launchers pass a scoped MCP registration and the chosen notices to
 that session. Personal sessions and existing external registrations
 are unaffected. Pass harness options after --. Login uses systemd --user,
 a per-user launchd agent or an interactive Task Scheduler task. Each runs
-one profile. Status reports whether the local definition matches.
+one profile. Status checks ownership of the definition and queries
+the service manager for registration. Run `service install` again to repair
+a missing registration. The Windows task uses only the installing account.
 Installing a service does not authorize inference.
 
 Stop services before updating. Without --from the update downloads the
 versioned release asset from GitHub. Use a trusted local copy for a private
 repository. Updates verify the digest and version, refuse downgrades or
 unmanaged files and leave grants intact. Restart services after updating.
-Uninstall removes managed services, hook preferences and the installed
-executable for all profiles. On Windows run removal from a separate copy.
+Uninstall removes managed services, hook preferences, local wake consent
+and the installed executable for all profiles. On Windows run removal from a separate copy.
 It retains grants. Revoke those in the browser and remove the local files
 yourself when retiring the machine.
+
+## Companion
+
+Use [wake setup](wake.md) only on a dedicated responder. Installing the
+login service is independent of local consent and approval in Connections.
+Use `sidebar pause` to stop work and `sidebar wake status` to inspect the
+selected profile. The daemon never needs to own your active terminal.
+For event producers and consumers see [Events](events.md). For self-hosting
+with `serve`, `backup` and `restore` see the [operator guide](deployment.md).
