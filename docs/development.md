@@ -104,8 +104,8 @@ pnpm exec playwright test tests/e2e/adapters.spec.ts tests/e2e/compose.spec.ts
 
 The Compose check upgrades the test image to itself unless given a prior
 release. To rehearse the original private pilot, build that tracked source
-and provide its Compose file. The test creates a separate project for the clean restore and removes
-only these disposable projects and their volumes.
+and provide its Compose file. The test creates a separate project for the
+clean restore and removes only these disposable projects and their volumes.
 
 ```sh
 mkdir -p .local

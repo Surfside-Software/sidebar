@@ -108,9 +108,24 @@ interface Outcome {
 
 const idle = (reason: WakeReason, next = 10000): Outcome => ({ reason, drafts: 0, next });
 
+/** Drain pages immediately, then ease off idle installations. A signed nudge interrupts the wait. */
+export function pollCadence() {
+  const interval = [0, 10000, 20000, 30000, 60000];
+  let quiet = 0;
+
+  return (hint: number, more: boolean, active: boolean) => {
+    quiet = more || active ? 0 : Math.min(quiet + 1, interval.length - 1);
+
+    if (more) return 100;
+
+    return Math.max(interval[quiet] ?? 60000, Math.max(1000, Math.min(300000, hint)));
+  };
+}
+
 /** The event page is a hint. Reconcile against the durable inbox even if an occurrence is missed. */
 function consumer(profile: Selection, consent: Consent, once: boolean) {
   const remote = connection(profile, consent);
+  const interval = pollCadence();
 
   const callback =
     !once && consent.policy.webhook
@@ -129,7 +144,7 @@ function consumer(profile: Selection, consent: Consent, once: boolean) {
     if (state.status.state !== "on") {
       await callback?.stop();
 
-      return idle(state.status.reason);
+      return idle(state.status.reason, interval(10000, false, false));
     }
 
     if (!negotiated) {
@@ -140,10 +155,10 @@ function consumer(profile: Selection, consent: Consent, once: boolean) {
     const cursor = await remote.cursor();
     await callback?.ensure(cursor, signal);
     const page = await remote.poll(cursor, signal);
-    const next = page.hasMore ? 100 : Math.max(1000, Math.min(300000, page.nextPollMs));
     const catchUp = !cursor || page.truncated || performance.now() >= reconcile;
 
-    if (!catchUp && !page.events.length) return idle("No new direct questions", next);
+    if (!catchUp && !page.events.length)
+      return idle("No new direct questions", interval(page.nextPollMs, page.hasMore, false));
     const jobs: Promise<WakeReason>[] = [];
     let reason: WakeReason = "No new direct questions";
 
@@ -167,6 +182,7 @@ function consumer(profile: Selection, consent: Consent, once: boolean) {
 
     const decisions = await Promise.all(jobs);
     const drafts = decisions.filter((decision) => decision === "Draft awaiting review").length;
+    const next = interval(page.nextPollMs, page.hasMore, jobs.length > 0 || page.events.length > 0);
     const full = jobs.length === consent.policy.limits.concurrency;
     reconcile = full ? 0 : performance.now() + 60000;
 

@@ -193,9 +193,14 @@ export async function installation(browser: Browser, webhookUrls = "", clientHom
 
   return {
     ...device,
-    async restart() {
+    async restart(duringOutage?: () => Promise<void>) {
       await stop();
-      stop = await start();
+
+      try {
+        await duringOutage?.();
+      } finally {
+        stop = await start();
+      }
     },
     async close() {
       await device.close();

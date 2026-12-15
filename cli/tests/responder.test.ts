@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { textOnly } from "../src/responder/completion.ts";
+import { pollCadence } from "../src/responder/daemon.ts";
 import { privateDraft } from "../src/responder/draft.ts";
 import { ClientFailure } from "../src/failure.ts";
 import { select } from "../src/profiles.ts";
@@ -28,6 +29,17 @@ const image = "sha256:" + "a".repeat(64);
 const model = "local-test";
 const port = 17002;
 const config = { image, model, port };
+
+test("quiet profiles back off independently, drain pages and return to the server interval on activity", () => {
+  const next = pollCadence();
+  const delays = Array.from({ length: 5 }, () => next(10000, false, false));
+  expect(delays).toEqual([10000, 20000, 30000, 60000, 60000]);
+  expect(pollCadence()(10000, false, false)).toBe(10000);
+  expect(next(10000, true, true)).toBe(100);
+  expect(next(10000, false, false)).toBe(10000);
+  expect(next(90000, false, false)).toBe(90000);
+  expect(next(10000, false, true)).toBe(10000);
+});
 
 test("model frames cannot request execution, permission or human input", () => {
   const cases: [Host, Schema.Json][] = [

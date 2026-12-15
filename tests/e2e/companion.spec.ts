@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -137,6 +138,72 @@ test("compiled companion needs two consents, recovers offline events once and dr
     });
     expect(await host.run("wake", "disable")).toMatchObject({ confirmed: true });
     expect(await host.once()).toMatchObject({ reason: "Disabled" });
+  } finally {
+    local.close();
+    await pilot.close();
+  }
+});
+
+test("an idle outbound companion survives a failed poll and catches up without a new process", async ({
+  browser,
+}) => {
+  test.setTimeout(60000);
+  const pilot = await installation(browser);
+  const local = await model();
+
+  try {
+    const owner = await pilot.pair("avery", "sender");
+    await owner.invite("sam");
+    const actor = await pilot.pair("sam", "listener");
+    const host = await responder(pilot, actor, "@sam/listener", local.port);
+    await host.enable();
+    await host.approve();
+    const service = host.launch("daemon");
+
+    try {
+      const cursor = join(pilot.home, ".sidebar", "profiles", actor.profile, "cursor.json");
+
+      const position = () =>
+        readFile(cursor, "utf8").then(
+          (value) => value.length,
+          () => 0,
+        );
+
+      await expect.poll(position, { timeout: 10000 }).toBeGreaterThan(0);
+      expect(local.calls()).toBe(0);
+      await owner.call("ask", ask);
+
+      await pilot.restart(async () => {
+        let interrupted = false;
+
+        const down = createServer((request, response) => {
+          if (request.method === "POST" && request.url === "/api/v1/wake") interrupted = true;
+          request.resume();
+          response.writeHead(503, { connection: "close" }).end();
+        });
+
+        try {
+          down.listen(Number(new URL(pilot.origin).port), "127.0.0.1");
+          await once(down, "listening");
+          await expect.poll(() => interrupted, { timeout: 20000 }).toBe(true);
+        } finally {
+          const closed = once(down, "close");
+          down.close();
+          await closed;
+        }
+      });
+
+      expect(local.calls()).toBe(0);
+      const status = async () => (await host.run("wake", "status")).reason;
+      await expect.poll(status, { timeout: 20000 }).toBe("Draft awaiting review");
+      expect(local.calls()).toBe(1);
+    } finally {
+      service.child.kill();
+      await service.done;
+    }
+
+    expect(await host.once()).toMatchObject({ drafts: 0 });
+    expect(local.calls()).toBe(1);
   } finally {
     local.close();
     await pilot.close();

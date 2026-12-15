@@ -154,7 +154,8 @@ sidebar wake enable --profile desk --policy /absolute/path/to/policy.json --cons
 The default is outbound [MCP Events](events.md) polling. It needs no inbound
 port, T3 Connect or public exposure. The companion checks its saved position,
 catches up after reconnecting and reconciles with unresolved questions on
-startup and at least once per minute during normal operation. Signing up
+startup and once per minute while idle. Empty polls back off from 10
+to 60 seconds. A signed callback interrupts the wait. Signing up
 for events alone cannot start inference. A matching foreground work session
 takes priority. An external prompt hook advertises activity for one minute.
 A notice-enabled `sidebar codex` or `sidebar claude` session renews presence
