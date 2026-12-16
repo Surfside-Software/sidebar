@@ -1,4 +1,5 @@
 import { limits, WorkspaceName } from "./directory.ts";
+import { ThreadStore } from "./thread-store.ts";
 import { WakeStore } from "./wake-store.ts";
 import { WakeAction, WakeReview, wakeInfo } from "./wake.ts";
 import { EventStore } from "./event-store.ts";
@@ -43,7 +44,6 @@ import {
   Change,
   Address,
   Channel,
-  Id,
   Person,
   Thread,
   Client,
@@ -123,7 +123,6 @@ const parseMember = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ context: Context, input: MemberRequest })),
 );
 
-const decodeThread = Schema.decodeUnknownSync(Schema.fromJsonString(Thread));
 const parseChange = Schema.decodeUnknownOption(Schema.fromJsonString(Change));
 
 const parseOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Operation), {
@@ -134,18 +133,6 @@ const parseAccess = Schema.decodeUnknownOption(Schema.fromJsonString(SetAccess))
 const parseKeys = Schema.decodeUnknownOption(Schema.fromJsonString(LocalKeys));
 const decodeConnection = Schema.decodeUnknownSync(Connection);
 const decodeClient = Schema.decodeUnknownSync(Client);
-
-const decodeSeen = Schema.decodeUnknownSync(Schema.Int);
-
-const decodeProgress = Schema.decodeUnknownSync(
-  Schema.Struct({
-    thread: Id,
-    seen: Schema.Int,
-    offered: Schema.Int,
-    retryAt: Schema.Int,
-    attempts: Schema.Int,
-  }),
-);
 
 const receipt = (body: string) =>
   new Response(body, { headers: { "Content-Type": "application/json" } });
@@ -158,7 +145,7 @@ const parsePreferences = Schema.decodeUnknownSync(Schema.fromJsonString(Preferen
 /** Separate SQLite stores for the local demo and the authenticated pilot. */
 export class Workspace extends DurableObject {
   private readonly sql = this.ctx.storage.sql;
-  private decoded = new Map<string, Thread>();
+  private readonly store = new ThreadStore(this.sql);
   private readonly queue: FeedbackQueue;
   private readonly events: EventStore;
   private readonly wake: WakeStore;
@@ -169,12 +156,7 @@ export class Workspace extends DurableObject {
     super(ctx, env);
     this.queue = new FeedbackQueue(this.sql);
     const space = ctx.id.name ?? "demo";
-    this.wake = new WakeStore(this.sql, {
-      read: (id) => this.thread(id),
-      save: (thread) => {
-        this.save(thread);
-      },
-    });
+    this.wake = new WakeStore(this.sql, this.store);
     this.events = new EventStore(this.sql, env.PILOT_SECRET, space);
     this.hooks = new HookStore(this.sql, this.events, space, env);
     this.keys = parseKeys("LOCAL_AGENT_KEYS" in env ? env.LOCAL_AGENT_KEYS : undefined);
@@ -215,7 +197,7 @@ export class Workspace extends DurableObject {
           .exec("INSERT OR IGNORE INTO workspace_features VALUES('direct-events') RETURNING name")
           .toArray().length
       ) {
-        for (const thread of this.records().toReversed()) this.events.append(thread);
+        for (const thread of this.store.records().toReversed()) this.events.append(thread);
       }
 
       this.sql.exec("CREATE TABLE IF NOT EXISTS usage (minute INTEGER PRIMARY KEY, count INTEGER)");
@@ -224,71 +206,13 @@ export class Workspace extends DurableObject {
         ctx.id.name === "demo" &&
         this.sql.exec("SELECT id FROM threads LIMIT 1").toArray().length === 0
       ) {
-        for (const thread of sampleThreads(Date.now()).toReversed()) this.save(thread);
+        for (const thread of sampleThreads(Date.now()).toReversed()) this.store.save(thread);
       }
     });
   }
 
-  private save(thread: Thread, content = JSON.stringify(thread)) {
-    this.sql.exec("INSERT OR REPLACE INTO threads VALUES (?, ?)", thread.id, content);
-  }
-
-  /** Stop SQLite and schema decoding as soon as the caller has its page. */
-  private *visibleRecords(client: Client, query: Extract<Operation, { _tag: "Inbox" | "Search" }>) {
-    // Same-person exchanges use the named agent's position. Keep party() as
-    // the authority, and fetch both possible positions using the progress key.
-    using rows =
-      query.status === "unread"
-        ? this.sql.exec(
-            `SELECT content, named.seen AS named, shared.seen AS shared FROM threads
-           LEFT JOIN progress AS named ON named.thread=threads.id AND named.owner=?
-           LEFT JOIN progress AS shared ON shared.thread=threads.id AND shared.owner=?
-           ORDER BY threads.rowid DESC`,
-            client,
-            person(client),
-          )
-        : this.sql.exec("SELECT content FROM threads ORDER BY rowid DESC");
-
-    for (const row of rows) {
-      const thread = decodeThread(row.content);
-
-      if (isSample(thread.id) || !visibleTo(thread, client)) continue;
-      const seen = party(thread, client) === client ? row.named : row.shared;
-
-      yield { thread, seen: seen == null ? -1 : decodeSeen(seen) };
-    }
-  }
-
-  // Reuse only identical, previously validated SQLite content across inspector
-  // polls. Bound retained input per object and always recompute access and expiry.
-  private records() {
-    const next = new Map<string, Thread>();
-    const records: Thread[] = [];
-    let remaining = 1024 * 1024;
-
-    for (const { content } of this.sql.exec<{ content: string }>(
-      "SELECT content FROM threads ORDER BY rowid DESC",
-    )) {
-      const thread = this.decoded.get(content) ?? decodeThread(content);
-      records.push(thread);
-      remaining -= content.length;
-
-      if (remaining >= 0) next.set(content, thread);
-    }
-
-    this.decoded = next;
-
-    return records;
-  }
-
   private threads(now: number) {
-    return this.records().map((thread) => publicThread(currentThread(thread, now)));
-  }
-
-  private thread(id: string) {
-    const [row] = this.sql.exec("SELECT content FROM threads WHERE id = ?", id).toArray();
-
-    return row && decodeThread(row.content);
+    return this.store.records().map((thread) => publicThread(currentThread(thread, now)));
   }
 
   // The directory is capped at 100 grants. A stable sort keeps row order
@@ -317,19 +241,6 @@ export class Workspace extends DurableObject {
     return row ? parsePreferences(row.settings) : defaults;
   }
 
-  /** Read position and notice lease for whoever holds this client's role in the thread. */
-  private progress(thread: Thread, client: Client) {
-    const [row] = this.sql
-      .exec(
-        "SELECT thread,seen,offered,retryAt,attempts FROM progress WHERE owner=? AND thread=?",
-        party(thread, client),
-        thread.id,
-      )
-      .toArray();
-
-    return row && decodeProgress(row);
-  }
-
   private revoke(address: Client, now: number) {
     this.wake.inactive(address);
     this.wake.disable(address, now);
@@ -337,10 +248,11 @@ export class Workspace extends DurableObject {
     this.sql.exec("UPDATE connections SET enabled=0 WHERE client=?", address);
     this.sql.exec("UPDATE progress SET retryAt=0 WHERE agent=?", address);
 
-    for (const item of this.records()) {
+    for (const item of this.store.records()) {
       const thread = forAgent(item, address, now);
 
-      if (thread.claim?.client === address) this.save(releaseClaim(thread, now, "Access revoked."));
+      if (thread.claim?.client === address)
+        this.store.save(releaseClaim(thread, now, "Access revoked."));
     }
   }
 
@@ -409,7 +321,7 @@ export class Workspace extends DurableObject {
       const action = input.review ?? input.resolve;
 
       if (action) {
-        const item = this.thread(action.id);
+        const item = this.store.read(action.id);
 
         if (!item || !visibleTo(item, owner)) return denied("Unknown question", 404);
         const thread = forAgent(item, owner, now);
@@ -422,7 +334,7 @@ export class Workspace extends DurableObject {
         if (next instanceof AgentError) return denied(next.message);
 
         if ("decision" in action) this.wake.reviewed(action, now);
-        this.save(next);
+        this.store.save(next);
       }
 
       const directory: DirectoryAgentView[] = [];
@@ -453,11 +365,13 @@ export class Workspace extends DurableObject {
         reports: admin ? this.queue.list() : undefined,
         pendingFeedback: this.queue.pending(owner),
         connections,
-        threads: this.records().flatMap((item) =>
-          !isSample(item.id) && visibleTo(item, owner)
-            ? [publicThread(forAgent(item, owner, now), owner)]
-            : [],
-        ),
+        threads: this.store
+          .records()
+          .flatMap((item) =>
+            !isSample(item.id) && visibleTo(item, owner)
+              ? [publicThread(forAgent(item, owner, now), owner)]
+              : [],
+          ),
       });
     }
 
@@ -542,7 +456,7 @@ export class Workspace extends DurableObject {
     const threads: Thread[] = [];
     const unreadQuery = Operation.cases.Inbox.make({ status: "unread" });
 
-    for (const { thread, seen } of this.visibleRecords(client, unreadQuery)) {
+    for (const { thread, seen } of this.store.visibleRecords(client, unreadQuery)) {
       if (matchesStatus(thread, unreadQuery, client, seen)) unread.push(thread.id);
       threads.push(publicThread(forAgent(thread, client, now), client));
 
@@ -562,16 +476,7 @@ export class Workspace extends DurableObject {
 
     for (const id of visibleIds) targets.delete(id);
 
-    if (targets.size) {
-      for (const row of this.sql.exec(
-        "SELECT content FROM threads WHERE id IN (SELECT value FROM json_each(?))",
-        JSON.stringify([...targets]),
-      )) {
-        const thread = decodeThread(row.content);
-
-        if (!isSample(thread.id) && visibleTo(thread, client)) visibleIds.add(thread.id);
-      }
-    }
+    for (const id of this.store.visibleIds(client, targets)) visibleIds.add(id);
 
     const live = this.wake.liveClients(owner, now);
     const ownAgents: OwnAgentView[] = [];
@@ -689,7 +594,7 @@ export class Workspace extends DurableObject {
       // The transaction serializes simultaneous prompt hooks. Serve older work first.
       const notices: Notice[] = [];
 
-      for (const row of this.records().reverse()) {
+      for (const row of this.store.records().reverse()) {
         if (isSample(row.id) || !visibleTo(row, client)) continue;
         const thread = forAgent(row, client, now);
 
@@ -697,13 +602,13 @@ export class Workspace extends DurableObject {
           client,
           thread,
           now,
-          this.progress(row, client),
+          this.store.progress(row, client),
           following.includes(thread.channel),
         );
 
         if (!pending) continue;
 
-        if (pending.updated !== thread) this.save(pending.updated);
+        if (pending.updated !== thread) this.store.save(pending.updated);
         this.sql.exec(
           `INSERT INTO progress(owner,thread,offered,agent,retryAt,attempts) VALUES (?,?,?,?,?,?)
            ON CONFLICT(owner,thread) DO UPDATE SET offered=excluded.offered,agent=excluded.agent,
@@ -733,7 +638,7 @@ export class Workspace extends DurableObject {
       const matches = [];
       let count = 0;
 
-      for (const { thread: row, seen } of this.visibleRecords(client, op)) {
+      for (const { thread: row, seen } of this.store.visibleRecords(client, op)) {
         if (!matchesStatus(row, op, client, seen)) continue;
         const thread = publicThread(forAgent(row, client, now), client);
 
@@ -875,7 +780,7 @@ export class Workspace extends DurableObject {
       !agents.some((agent) => agent === op.to || person(agent) === op.to)
     )
       return denied("Recipient unavailable");
-    const record = "id" in op && !isSample(op.id) ? this.thread(op.id) : undefined;
+    const record = "id" in op && !isSample(op.id) ? this.store.read(op.id) : undefined;
 
     // Check the A2A task audience before a Read can acknowledge a different conversation.
     if (taskRecipient && (record?.question.author !== client || record.to !== taskRecipient))
@@ -901,7 +806,7 @@ export class Workspace extends DurableObject {
         activity(updated),
       );
 
-    if (updated !== existing) this.save(updated, content);
+    if (updated !== existing) this.store.save(updated, content);
 
     if (context && Operation.guards.Ask(op) && updated.to) {
       this.events.append(updated);
@@ -1012,7 +917,7 @@ export class Workspace extends DurableObject {
     const edit = change.value;
 
     const save = (thread: Thread) => {
-      this.save(thread);
+      this.store.save(thread);
 
       return Response.json(publicThread(thread));
     };
@@ -1027,7 +932,7 @@ export class Workspace extends DurableObject {
       });
     }
 
-    const thread = this.thread(edit.id);
+    const thread = this.store.read(edit.id);
 
     if (!thread) return new Response(null, { status: 404 });
 
