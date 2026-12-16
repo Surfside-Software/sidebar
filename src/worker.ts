@@ -46,7 +46,7 @@ import {
   Id,
   Person,
   Thread,
-  type Client,
+  Client,
 } from "./inbox.ts";
 import { installation } from "./installation.ts";
 import { pilot } from "./pilot.ts";
@@ -133,6 +133,7 @@ const parseOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Operatio
 const parseAccess = Schema.decodeUnknownOption(Schema.fromJsonString(SetAccess));
 const parseKeys = Schema.decodeUnknownOption(Schema.fromJsonString(LocalKeys));
 const decodeConnection = Schema.decodeUnknownSync(Connection);
+const decodeClient = Schema.decodeUnknownSync(Client);
 
 const decodeSeen = Schema.decodeUnknownSync(Schema.Int);
 
@@ -300,6 +301,16 @@ export class Workspace extends DurableObject {
       .map((row) => decodeConnection({ ...row, enabled: row.enabled === 1 }));
   }
 
+  private profiles() {
+    const profiles = new Map<Client, Preferences>();
+
+    for (const row of this.sql.exec("SELECT client,settings FROM profiles")) {
+      profiles.set(decodeClient(row.client), parsePreferences(row.settings));
+    }
+
+    return profiles;
+  }
+
   private preferences(client: Client) {
     const [row] = this.sql.exec("SELECT settings FROM profiles WHERE client=?", client).toArray();
 
@@ -416,6 +427,7 @@ export class Workspace extends DurableObject {
 
       const directory: DirectoryAgentView[] = [];
       const connections = [];
+      const profiles = this.profiles();
 
       for (const entry of this.connections()) {
         const { client } = entry;
@@ -423,7 +435,7 @@ export class Workspace extends DurableObject {
         const listed = entry.enabled && Schema.is(Address)(client) && people.includes(who);
 
         if (who !== owner && !listed) continue;
-        const preferences = this.preferences(client);
+        const preferences = profiles.get(client) ?? defaults;
 
         if (listed) directory.push({ client, capabilities: preferences.capabilities });
 
@@ -562,13 +574,15 @@ export class Workspace extends DurableObject {
     const ownAgents: OwnAgentView[] = [];
     const directory: DirectoryAgentView[] = [];
 
+    const profiles = this.profiles();
+
     for (const entry of connections) {
       if (!Schema.is(Address)(entry.client)) continue;
       const entryOwner = person(entry.client);
       const listed = entry.enabled && context.people.includes(entryOwner);
 
       if (entryOwner !== owner && !listed) continue;
-      const prefs = this.preferences(entry.client);
+      const prefs = profiles.get(entry.client) ?? defaults;
 
       if (entryOwner === owner) {
         const wake = this.wake.viewStatus(entry.client, now);
@@ -645,7 +659,8 @@ export class Workspace extends DurableObject {
 
     if (Operation.guards.Discover(op)) {
       const wake = this.wake.status(client, now);
-      const preferences = this.preferences(client);
+      const profiles = this.profiles();
+      const preferences = profiles.get(client) ?? defaults;
 
       return Response.json({
         ...result([]),
@@ -655,7 +670,7 @@ export class Workspace extends DurableObject {
         preferences,
         wake: wake && wakeInfo(wake),
         profiles: agents.flatMap((agent) => {
-          const { capabilities } = agent === client ? preferences : this.preferences(agent);
+          const { capabilities } = profiles.get(agent) ?? defaults;
 
           return capabilities && agent.startsWith("@") ? [{ agent, capabilities }] : [];
         }),
