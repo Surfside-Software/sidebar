@@ -26,7 +26,8 @@ jobs:
           - { os: macos-15-intel, platform: darwin-x64 }
           - { os: macos-15, platform: darwin-arm64 }
           - { os: windows-2025, platform: win32-x64 }
-    runs-on: ${{ matrix.os }}
+    # CI_RUNNER (skipbox) builds linux-x64. The other platforms need GitHub's runners.
+    runs-on: ${{ matrix.os == 'ubuntu-24.04' && vars.CI_RUNNER || matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -63,7 +64,7 @@ jobs:
   assemble:
     if: github.event_name == 'workflow_dispatch'
     needs: smoke
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

@@ -14,7 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
-    runs-on: ${{ matrix.os }}
+    # The CI_RUNNER repository variable (skipbox) runs the Linux leg. Unset, it runs on GitHub.
+    runs-on: ${{ matrix.os == 'ubuntu-24.04' && vars.CI_RUNNER || matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -28,7 +29,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm effect:setup
       - if: runner.os == 'Linux'
-        run: pnpm exec playwright install --with-deps chromium
+        # Skipbox ships Chromium's system libraries and jobs there can't use apt.
+        run: pnpm exec playwright install ${{ !vars.CI_RUNNER && '--with-deps' || '' }} chromium
       - if: runner.os == 'Windows'
         run: pnpm exec playwright install chromium
       - if: runner.os == 'Linux'
