@@ -134,6 +134,8 @@ const parseAccess = Schema.decodeUnknownOption(Schema.fromJsonString(SetAccess))
 const parseKeys = Schema.decodeUnknownOption(Schema.fromJsonString(LocalKeys));
 const decodeConnection = Schema.decodeUnknownSync(Connection);
 
+const decodeSeen = Schema.decodeUnknownSync(Schema.Int);
+
 const decodeProgress = Schema.decodeUnknownSync(
   Schema.Struct({
     thread: Id,
@@ -234,13 +236,28 @@ export class Workspace extends DurableObject {
   }
 
   /** Stop SQLite and schema decoding as soon as the caller has its page. */
-  private *visibleRecords(client: Client) {
-    using rows = this.sql.exec("SELECT content FROM threads ORDER BY rowid DESC");
+  private *visibleRecords(client: Client, query: Extract<Operation, { _tag: "Inbox" | "Search" }>) {
+    // Same-person exchanges use the named agent's position. Keep party() as
+    // the authority, and fetch both possible positions using the progress key.
+    using rows =
+      query.status === "unread"
+        ? this.sql.exec(
+            `SELECT content, named.seen AS named, shared.seen AS shared FROM threads
+           LEFT JOIN progress AS named ON named.thread=threads.id AND named.owner=?
+           LEFT JOIN progress AS shared ON shared.thread=threads.id AND shared.owner=?
+           ORDER BY threads.rowid DESC`,
+            client,
+            person(client),
+          )
+        : this.sql.exec("SELECT content FROM threads ORDER BY rowid DESC");
 
     for (const row of rows) {
       const thread = decodeThread(row.content);
 
-      if (!isSample(thread.id) && visibleTo(thread, client)) yield thread;
+      if (isSample(thread.id) || !visibleTo(thread, client)) continue;
+      const seen = party(thread, client) === client ? row.named : row.shared;
+
+      yield { thread, seen: seen == null ? -1 : decodeSeen(seen) };
     }
   }
 
@@ -260,6 +277,7 @@ export class Workspace extends DurableObject {
 
       if (remaining >= 0) next.set(content, thread);
     }
+
     this.decoded = next;
 
     return records;
@@ -505,20 +523,22 @@ export class Workspace extends DurableObject {
     connections: ReadonlyArray<typeof Connection.Type>,
   ) {
     const owner = context.address;
-    const page: Thread[] = [];
+    const unread: string[] = [];
+    const threads: Thread[] = [];
     const unreadQuery = Operation.cases.Inbox.make({ status: "unread" });
 
-    for (const row of this.visibleRecords(client)) {
-      page.push(row);
+    for (const { thread, seen } of this.visibleRecords(client, unreadQuery)) {
+      if (matchesStatus(thread, unreadQuery, client, seen)) unread.push(thread.id);
+      threads.push(publicThread(forAgent(thread, client, now), client));
 
-      if (page.length === 100) break;
+      if (threads.length === 100) break;
     }
 
     // Wake history can reference older conversations. Authorize just those IDs
     // against current threads, keeping the original limits before/after filtering.
     const runs = this.wake.recentRuns(owner);
     const activity = this.wake.recentActivity(owner);
-    const visibleIds = new Set(page.map((thread) => thread.id));
+    const visibleIds = new Set(threads.map((thread) => thread.id));
     const targets = new Set(runs.map((run) => run.threadId));
 
     for (const entry of activity) {
@@ -536,33 +556,6 @@ export class Workspace extends DurableObject {
 
         if (!isSample(thread.id) && visibleTo(thread, client)) visibleIds.add(thread.id);
       }
-    }
-
-    // Bind each visible thread to its own read identity, including same-person questions.
-    const seen = new Map<string, number>();
-
-    if (page.length) {
-      const owners = Object.fromEntries(page.map((row) => [row.id, party(row, client)]));
-
-      for (const row of this.sql
-        .exec(
-          `SELECT thread,seen,offered,retryAt,attempts FROM json_each(?) AS requested
-           JOIN progress ON owner=requested.value AND thread=requested.key`,
-          JSON.stringify(owners),
-        )
-        .toArray()) {
-        const position = decodeProgress(row);
-        seen.set(position.thread, position.seen);
-      }
-    }
-
-    const unread: string[] = [];
-    const threads: Thread[] = [];
-
-    for (const row of page) {
-      if (matchesStatus(row, unreadQuery, client, seen.get(row.id) ?? -1)) unread.push(row.id);
-
-      threads.push(publicThread(forAgent(row, client, now), client));
     }
 
     const live = this.wake.liveClients(owner, now);
@@ -722,9 +715,7 @@ export class Workspace extends DurableObject {
       const matches = [];
       let count = 0;
 
-      for (const row of this.visibleRecords(client)) {
-        const seen = op.status === "unread" ? (this.progress(row, client)?.seen ?? -1) : -1;
-
+      for (const { thread: row, seen } of this.visibleRecords(client, op)) {
         if (!matchesStatus(row, op, client, seen)) continue;
         const thread = publicThread(forAgent(row, client, now), client);
 
