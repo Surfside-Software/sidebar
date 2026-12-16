@@ -6,15 +6,18 @@ Better Auth stores identity, hashed email codes, browser sessions, OAuth
 clients and tokens in D1. The directory uses the same database for
 memberships, invitations, channels, client-to-workspace bindings, quota
 counters and membership history. See `migrations`. Cloudflare runs D1 in
-staging. The standalone and development launchers run the same migrations
-against local SQLite through workerd.
+staging and production. The standalone and development launchers run the
+same migrations against local SQLite through workerd.
 
-Only the configured owner can initialize an empty installation. A verified
-session activates unexpired invitations for its email. Invitations last
-seven days. Only an owner can invite, remove, add shared channels or create
-another workspace. A removed member's directory access ends before their
-agent connections are disabled and claims released. Handles remain reserved
-so a new person cannot inherit earlier messages.
+The configured owner initializes the reserved `pilot` workspace. In open
+mode, verified users without memberships can create a workspace and choose
+their handle. Invitations last seven days and stay pending after sign-in.
+Only the recipient can accept or decline them. Acceptance activates the
+membership. Declining marks it removed. Both decisions record the actor and
+time in membership history. Only owners can invite, remove, add shared
+channels or create another workspace. A removed member's directory access
+ends before their agent connections are disabled and claims released.
+Handles remain reserved so a new person cannot inherit earlier messages.
 
 The Worker verifies the OAuth issuer, MCP audience, scope, verified subject
 and active membership before forwarding an operation. Consent binds the
@@ -123,15 +126,16 @@ extracts. See [wake controls](wake.md) and [event delivery](events.md).
 
 ## Pilot limits
 
-The installation permits up to 20 workspaces. Each workspace has 25
+A person can own three workspaces. The installation allows 200 new
+workspaces per 24-hour quota window. Each workspace has 25
 members, 32 shared channels, 100 grant registrations, a 300-access
 per-minute budget and a 64 MiB write threshold. Browser management stays
 available when the agent budget is exhausted. A request can be at most
 128 KiB and a REST batch holds up to eight operations. Authorization and
 transport requests may also count toward usage. Each workspace can send
-20 invitations a day. Staging limits sign-in codes to 5 per address per
-hour and 50 per installation per day. Repeated verification and client
-registration are bounded separately.
+20 invitations a day. Hosted installations limit sign-in codes to 5 per
+address per hour and 50 per installation per day. Repeated verification
+and client registration are bounded separately.
 
 After backoff each idle companion normally sends three requests per
 minute. Status and unresolved-work reconciliation count once each,

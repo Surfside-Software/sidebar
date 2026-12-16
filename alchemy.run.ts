@@ -2,7 +2,7 @@ import * as Alchemy from "alchemy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Config, Effect, Layer, Redacted } from "effect";
 import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
-import { hosted, workerRoutes, type HostedStage } from "./src/hosting.ts";
+import { hosted, Signup, workerRoutes, type HostedStage } from "./src/hosting.ts";
 
 /** One hosted installation. Never publish the demo, a development URL or previews. */
 const site = (stage: HostedStage) => {
@@ -22,6 +22,10 @@ const site = (stage: HostedStage) => {
       WORKSPACES: Cloudflare.DurableObject("Workspace"),
       MAIL: Cloudflare.Email.SendEmail("MAIL", { allowedSenderAddresses: [from] }),
       APP_STAGE: Alchemy.Stage,
+      SIDEBAR_SIGNUP:
+        stage === "production"
+          ? Config.schema(Signup, "SIDEBAR_SIGNUP").pipe(Config.withDefault(hosted[stage].signup))
+          : hosted[stage].signup,
       SIDEBAR_OWNER: Config.Redacted("SIDEBAR_OWNER"),
       SIDEBAR_HANDLE: Config.String("SIDEBAR_HANDLE").pipe(Config.withDefault("owner")),
       SIDEBAR_FROM: from,
