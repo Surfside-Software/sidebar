@@ -38,11 +38,32 @@ pnpm deploy:staging
 
 Deploy explicitly from a clean, committed checkout. The second command runs
 the authentication suite again before applying the staging stack. It reads
-the private settings after the tests. The production command and any other
-stage are blocked. CI runs tests only. Keep promotion disabled until shared
-state, production domains, recovery, provider spend alerts, quotas and
-retention policy are ready. Alchemy state records infrastructure. It is
-separate from backups of workspace data.
+the private settings after the tests. Any stage other than staging and
+production is blocked. CI runs tests only. Alchemy state records
+infrastructure. It is separate from backups of workspace data.
+
+## Production
+
+Production is a separate Cloudflare installation with its own D1 database,
+Durable Objects, signing secret and members. The app runs at
+`https://app.sidebar.run`. `sidebar.run` and `www.sidebar.run` redirect to
+it. The only sender is `login@mail.sidebar.run`. Nothing is shared with
+staging, so staging grants and sign-ins don't work in production.
+
+The deployer reads `~/.local/share/sidebar/production/config.env` with the
+same keys and rules as staging. Generate new values. Don't copy the staging
+secret or passphrase. Its Alchemy state lives under
+`~/.local/share/sidebar/production/alchemy`. Until that file exists,
+`pnpm deploy:production` stops before touching Cloudflare.
+
+```sh
+pnpm verify
+pnpm deploy:production
+```
+
+Deploy production only with the operator's explicit go-ahead, after the
+same change has run on staging. Afterwards, run the staging checks above
+against `https://app.sidebar.run`.
 
 After deploying, check that `/pilot` goes to sign-in, anonymous `/mcp` and
 `/pilot/workspace` return 401, the three demo endpoints return 404, and

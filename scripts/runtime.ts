@@ -24,7 +24,7 @@ type Settings = {
 } & (
   | { stage: "development"; keys: string; mailbox: MiniflareFetcherBinding }
   | { stage: "standalone"; from: string; mailbox: MiniflareFetcherBinding }
-  | { stage: "staging"; from: string; outbox: string }
+  | { stage: "staging" | "production"; from: string; outbox: string }
 );
 
 /** Load the built Worker with only the bindings appropriate for this installation. */
@@ -53,7 +53,7 @@ export async function runtimeOptions(settings: Settings) {
     port: settings.port ?? 0,
     log: new Log(LogLevel.NONE),
     resourcePersistencePath: settings.directory,
-    resourceTmpPath: settings.stage === "staging" ? settings.outbox : undefined,
+    resourceTmpPath: "outbox" in settings ? settings.outbox : undefined,
     workers: [
       {
         config: {
@@ -77,7 +77,7 @@ export async function runtimeOptions(settings: Settings) {
             ...(settings.stage === "development"
               ? { LOCAL_AGENT_KEYS: text(settings.keys) }
               : { SIDEBAR_FROM: text(settings.from) }),
-            ...(settings.stage === "staging"
+            ...("outbox" in settings
               ? { MAIL: { type: "send-email", allowedSenderAddresses: [settings.from] } }
               : { MAILBOX: settings.mailbox }),
           },
