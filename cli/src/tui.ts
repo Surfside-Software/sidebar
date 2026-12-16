@@ -21,11 +21,11 @@ import {
   jumpSelection,
   moveSelection,
   openSelected,
-  renderViewData,
   switchTab,
   togglePane,
   type ViewerModel,
 } from "./tui-model.ts";
+import { renderViewData } from "./tui-view.ts";
 
 const colors = {
   ink: "#18191b",

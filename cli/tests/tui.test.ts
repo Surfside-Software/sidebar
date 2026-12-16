@@ -12,11 +12,10 @@ import {
   cycleInboxFilter,
   moveSelection,
   openSelected,
-  renderViewData,
-  sanitizeText,
   switchTab,
   visibleThreads,
 } from "../src/tui-model.ts";
+import { renderViewData, sanitizeText } from "../src/tui-view.ts";
 
 const fingerprint = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
 
