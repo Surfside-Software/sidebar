@@ -3,6 +3,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -13,8 +14,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
-    runs-on: ${{ matrix.os }}
+        # Windows bills GitHub minutes, so it runs only when started by hand.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04"]') }}
+    # The CI_RUNNER repository variable (skipbox) runs the Linux leg. Unset, it runs on GitHub.
+    runs-on: ${{ matrix.os == 'ubuntu-24.04' && vars.CI_RUNNER || matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -24,11 +27,14 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
+          # A cache saved on GitHub restores without the bun binary on Skipbox.
+          no-cache: ${{ matrix.os == 'ubuntu-24.04' && !!vars.CI_RUNNER }}
       - uses: pnpm/action-setup@v6
       - run: pnpm install --frozen-lockfile
       - run: pnpm effect:setup
       - if: runner.os == 'Linux'
-        run: pnpm exec playwright install --with-deps chromium
+        # Skipbox ships Chromium's system libraries and jobs there can't use apt.
+        run: pnpm exec playwright install ${{ !vars.CI_RUNNER && '--with-deps' || '' }} chromium
       - if: runner.os == 'Windows'
         run: pnpm exec playwright install chromium
       - if: runner.os == 'Linux'
