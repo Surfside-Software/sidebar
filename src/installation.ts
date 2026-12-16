@@ -1,10 +1,10 @@
 import { Schema } from "effect";
 import { Email, TestEmail } from "./directory.ts";
 import { Name } from "./inbox.ts";
-import { delivery } from "./hosting.ts";
+import { hosted } from "./hosting.ts";
 
 const Config = Schema.Struct({
-  APP_STAGE: Schema.Literals(["development", "staging", "standalone"]),
+  APP_STAGE: Schema.Literals(["development", "staging", "production", "standalone"]),
   PILOT_SECRET: Schema.String.check(Schema.isMinLength(32)),
   SIDEBAR_OWNER: Email,
   SIDEBAR_HANDLE: Name,
@@ -50,14 +50,17 @@ export function installation(env: Bindings, url: URL): Installation | undefined 
   } else {
     if (origin !== url.origin || !from || Schema.is(TestEmail)(env.SIDEBAR_OWNER)) return;
 
-    if (
-      env.APP_STAGE === "staging" &&
-      (!mail ||
+    if (env.APP_STAGE === "staging" || env.APP_STAGE === "production") {
+      const site = hosted[env.APP_STAGE];
+
+      if (
+        !mail ||
         mailbox ||
-        origin !== "https://" + delivery.staging ||
-        from !== "login@" + delivery.sender)
-    )
-      return;
+        origin !== "https://" + site.domain ||
+        from !== "login@" + site.sender
+      )
+        return;
+    }
 
     if (
       env.APP_STAGE === "standalone" &&

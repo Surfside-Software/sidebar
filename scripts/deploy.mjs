@@ -4,8 +4,10 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-if (process.argv[2] !== "staging")
-  throw new Error("Only the private staging installation can be deployed.");
+const stage = process.argv[2];
+
+if (stage !== "staging" && stage !== "production")
+  throw new Error("Deploy either the staging or the production installation.");
 
 const manifest = JSON.parse(readFileSync(".project-kit/manifest.json", "utf8"));
 
@@ -28,7 +30,7 @@ if (tests.status !== 0) process.exit(tests.status ?? 1);
 
 process.umask(0o077);
 
-const directory = join(homedir(), ".local", "share", "sidebar", "staging");
+const directory = join(homedir(), ".local", "share", "sidebar", stage);
 
 process.env.ALCHEMY_DIR ??= join(directory, "alchemy");
 
@@ -39,13 +41,15 @@ if (
   (process.env.SIDEBAR_SECRET?.length ?? 0) < 32 ||
   (process.env.ALCHEMY_STATE_PASSPHRASE?.length ?? 0) < 32
 )
-  throw new Error("Configure the owner, signing secret and state passphrase for staging.");
+  throw new Error(
+    `Configure the owner, signing secret and state passphrase in ${join(directory, "config.env")}.`,
+  );
 
 const alchemy = fileURLToPath(new URL("../node_modules/alchemy/bin/cli.js", import.meta.url));
 
 const result = spawnSync(
   process.execPath,
-  [alchemy, "deploy", "--stage", "staging", "--no-input", "--yes"],
+  [alchemy, "deploy", "--stage", stage, "--no-input", "--yes"],
   {
     stdio: "inherit",
   },
