@@ -294,11 +294,14 @@ export class Workspace extends DurableObject {
     return row && decodeThread(row.content);
   }
 
+  // The directory is capped at 100 grants. A stable sort keeps row order
+  // for ties without reading a second copy through SQLite's temporary sorter.
   private connections() {
     return this.sql
-      .exec("SELECT client,lastSeen,enabled FROM connections ORDER BY lastSeen DESC")
+      .exec("SELECT client,lastSeen,enabled FROM connections ORDER BY rowid")
       .toArray()
-      .map((row) => decodeConnection({ ...row, enabled: row.enabled === 1 }));
+      .map((row) => decodeConnection({ ...row, enabled: row.enabled === 1 }))
+      .sort((a, b) => b.lastSeen - a.lastSeen);
   }
 
   private profiles() {
