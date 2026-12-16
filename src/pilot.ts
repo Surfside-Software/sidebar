@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import {
   oauthProviderAuthServerMetadata,
   verifyOAuthQueryParams,
@@ -11,8 +12,16 @@ import { operations } from "./operations.ts";
 import { WakeAction } from "./wake.ts";
 import { httpMcp } from "./http-mcp.ts";
 import { Name, Id } from "./inbox.ts";
-import { login, codePage, settingsPage, consentPage, page } from "./account-pages.ts";
-import { Directory, Email, TestEmail, limits, WorkspaceName, type Member } from "./directory.ts";
+import { accountPage, login, codePage, settingsPage, consentPage, page } from "./account-pages.ts";
+import {
+  DeletionPlan,
+  Directory,
+  Email,
+  TestEmail,
+  limits,
+  WorkspaceName,
+  type Member,
+} from "./directory.ts";
 import type { Installation } from "./installation.ts";
 import type { MemberRequest } from "./member-request.ts";
 
@@ -87,6 +96,8 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     ),
   );
 
+  const spaces: DurableObjectNamespace = env.WORKSPACES;
+
   const access = async (membership: Member) => {
     const { space, role, address } = membership;
 
@@ -98,8 +109,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
       ...(await db.roster(space)),
     };
 
-    const spaces: DurableObjectNamespace = env.WORKSPACES;
-    const stub = spaces.getByName(space);
+    const stub = spaces.getByName(membership.instance);
 
     return (input: MemberRequest) =>
       stub.fetch("https://workspace.invalid/internal/member", {
@@ -356,13 +366,84 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     ? memberships.find((item) => item.space === selected)
     : (memberships.find((item) => item.space === hint) ?? memberships[0]);
 
-  if (!membership)
-    return pathname === "/pilot/workspace"
+  const settings = async (error = "") =>
+    membership
+      ? settingsPage(
+          membership,
+          memberships,
+          await db.members(membership),
+          (await db.roster(membership.space)).channels,
+          error,
+        )
+      : accountPage(error);
+
+  const deleteWorkspace = async (target: Member) => {
+    if (target.role !== "owner" || target.state !== "active") return false;
+
+    const result = await spaces
+      .getByName(target.instance)
+      .fetch("https://workspace.invalid/internal/workspace", {
+        method: "DELETE",
+      });
+
+    return result.ok && db.deleteWorkspace(target, session.user.id);
+  };
+
+  const settingsForm =
+    pathname === "/pilot/settings" && post ? await request.formData() : undefined;
+
+  if (settingsForm?.get("deleteAccount") === "yes") {
+    const plan = await db.deletionPlan(email);
+
+    if (DeletionPlan.guards.SoleOwner(plan))
+      return settings(
+        "You’re the only owner of " +
+          plan.space +
+          ". Delete that workspace or hand off ownership first.",
+      );
+
+    for (const target of plan.empty) {
+      if (!(await db.confirmEmpty(target, email)))
+        return settings("Workspace membership changed. Review your workspaces and try again.");
+
+      if (!(await deleteWorkspace(target))) return bad(503);
+    }
+
+    for (const target of plan.retained) {
+      const alias =
+        "@deleted-" +
+        createHmac("sha256", secret)
+          .update(JSON.stringify([target.instance, session.user.id]))
+          .digest("hex")
+          .slice(0, 16);
+
+      const result = await spaces
+        .getByName(target.instance)
+        .fetch("https://workspace.invalid/internal/account", {
+          method: "DELETE",
+          body: JSON.stringify({ owner: target.address, alias }),
+        });
+
+      if (!result.ok) return bad(503);
+    }
+
+    if (!(await db.deleteAccount(session.user.id, email)))
+      return settings("Workspace ownership changed. Review your workspaces and try again.");
+    const signedOut = await auth.api.signOut({ headers: request.headers, asResponse: true });
+
+    return redirect("/connect", signedOut.headers.get("set-cookie"));
+  }
+
+  if (!membership) {
+    if (pathname === "/pilot/settings" && !memberships.length && !post) return accountPage();
+
+    return pathname === "/pilot/workspace" || post
       ? bad(403)
       : page(
           "Access unavailable",
-          '<p>Ask your workspace owner for an invitation.</p><a href="/connect">Use another account</a>',
+          '<p>Ask your workspace owner for an invitation.</p><a href="/connect">Use another account</a> · <a href="/pilot/settings">Account settings</a>',
         );
+  }
 
   const { space, address: owner } = membership;
 
@@ -398,19 +479,20 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
   }
 
   if (pathname === "/pilot/settings") {
-    const settings = async (error = "") =>
-      settingsPage(
-        membership,
-        memberships,
-        await db.members(membership),
-        (await db.roster(space)).channels,
-        error,
-      );
-
-    if (!post) return settings();
+    if (!settingsForm) return settings();
 
     if (membership.role !== "owner") return bad(403);
-    const form = await request.formData();
+    const form = settingsForm;
+
+    if (form.has("deleteWorkspace")) {
+      if (form.get("deleteWorkspace") !== space || selected !== space)
+        return settings("Type the exact workspace name to confirm deletion.");
+
+      if (!(await deleteWorkspace(membership))) return bad(503);
+
+      return redirect("/pilot/settings");
+    }
+
     const create = form.get("create");
     const channel = form.get("channel");
     const remove = form.get("remove");

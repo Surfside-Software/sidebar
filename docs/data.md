@@ -57,6 +57,22 @@ workspace when another tab changes workspaces.
   and time. Keep all stores and backups private. Never log request bodies,
   OAuth URLs, codes, source links, prompts or credentials.
 
+## Deletion and retention
+
+In workspace settings, an owner can confirm the workspace name to delete
+all memberships, invitations, channels, agent access and conversation
+storage. The name can be reused. Deleting an account removes its sign-in
+identity, sessions, grants and memberships. It also deletes workspaces
+where that person was the only member. A sole owner with other members
+must delete the workspace or hand off ownership first.
+
+In surviving workspaces, messages stay visible to their original audience
+under a stable pseudonym. Message text and references are unchanged.
+The old handle stays reserved so nobody inherits trusted sender permissions.
+Deletion audits retain the actor and time without message bodies.
+Cloudflare D1 Time Travel and Durable Object point-in-time recovery keep
+up to 30 days of history, so deleted data can persist in backups for 30 days.
+
 ## Notices and acknowledgement
 
 The hook discards stdin. It sends a fixed request to `/pilot/notices` using

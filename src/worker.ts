@@ -1,3 +1,4 @@
+import { anonymize } from "./anonymize.ts";
 import { limits } from "./directory.ts";
 import { ThreadStore } from "./thread-store.ts";
 import { liveClients, wakeHistory } from "./wake-history.ts";
@@ -37,12 +38,24 @@ import {
   visibleTo,
 } from "./exchange.ts";
 import { findMatch, matchesStatus } from "./find.ts";
-import { channels as defaultChannels, clients, Change, Address, Thread, Client } from "./inbox.ts";
+import {
+  channels as defaultChannels,
+  clients,
+  Change,
+  Address,
+  Thread,
+  Client,
+  Person,
+} from "./inbox.ts";
 import { installation } from "./installation.ts";
 import { parseMember, type MemberContext, type MemberRequest } from "./member-request.ts";
 import { pilot } from "./pilot.ts";
 import { isSample, sampleThreads } from "./sample.ts";
 import { DirectoryAgentView, OwnAgentView, ViewerSnapshot } from "./view.ts";
+
+const parseDeletion = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Struct({ owner: Person, alias: Person })),
+);
 
 const parseChange = Schema.decodeUnknownOption(Schema.fromJsonString(Change));
 
@@ -76,7 +89,7 @@ export class Workspace extends DurableObject {
   constructor(ctx: DurableObjectState, env: WebsiteEnv) {
     super(ctx, env);
     this.queue = new FeedbackQueue(this.sql);
-    const space = ctx.id.name ?? "demo";
+    const space = ctx.id.name?.split(":")[0] ?? "demo";
     this.wake = new WakeStore(this.sql, this.store);
     this.events = new EventStore(this.sql, env.PILOT_SECRET, space);
     this.hooks = new HookStore(this.sql, this.events, space, env);
@@ -177,6 +190,36 @@ export class Workspace extends DurableObject {
     }
   }
 
+  private deleteAccount(owner: string, alias: string, now: number) {
+    for (const { client } of this.connections()) {
+      if (person(client) !== owner) continue;
+      this.revoke(client, now);
+      this.sql.exec("DELETE FROM profiles WHERE client=?", client);
+      this.sql.exec("DELETE FROM receipts WHERE client=?", client);
+      this.sql.exec("DELETE FROM connections WHERE client=?", client);
+    }
+
+    this.sql.exec("DELETE FROM grants WHERE owner=?", owner);
+    this.sql.exec("DELETE FROM wake_runs WHERE owner=?", owner);
+    this.sql.exec("DELETE FROM pending_feedback WHERE owner=?", owner);
+    this.sql.exec("DELETE FROM progress WHERE owner=? OR owner LIKE ?", owner, owner + "/%");
+    this.sql.exec("DELETE FROM questions WHERE target=? OR target LIKE ?", owner, owner + "/%");
+    this.sql.exec(
+      "UPDATE audit SET actor=? WHERE actor=? OR actor LIKE ?",
+      alias,
+      owner,
+      owner + "/%",
+    );
+    this.sql.exec(
+      "UPDATE audit SET target=? WHERE target=? OR target LIKE ?",
+      alias,
+      owner,
+      owner + "/%",
+    );
+    anonymize(this.sql, owner, alias);
+    this.sql.exec("INSERT INTO audit VALUES(?,?,?,?)", alias, "account deleted", alias, now);
+  }
+
   private snapshot() {
     const connections = this.connections();
     const threads = this.threads(Date.now());
@@ -193,7 +236,11 @@ export class Workspace extends DurableObject {
     const { owner } = input;
     const { admin, space, people, channels } = context;
 
-    if (space !== this.ctx.id.name || owner !== context.address || !people.includes(owner))
+    if (
+      space !== this.ctx.id.name?.split(":")[0] ||
+      owner !== context.address ||
+      !people.includes(owner)
+    )
       return denied("Access denied", 403);
 
     if (input.kind === "remove") {
@@ -457,7 +504,7 @@ export class Workspace extends DurableObject {
 
     if (!agents.includes(client)) return denied("Access denied", 403);
 
-    const workspace = this.ctx.id.name ?? "demo";
+    const workspace = context?.space ?? "demo";
 
     const result = (threads: ReadonlyArray<Thread>): AgentResult => ({
       workspace,
@@ -738,6 +785,28 @@ export class Workspace extends DurableObject {
 
   override async fetch(request: Request) {
     const path = new URL(request.url).pathname;
+
+    // Only the Worker binding can reach these routes. Neither is a member operation.
+    if (request.method === "DELETE" && this.ctx.id.name !== "demo") {
+      if (path === "/internal/workspace") {
+        return this.ctx.blockConcurrencyWhile(async () => {
+          await this.ctx.storage.deleteAlarm();
+          await this.ctx.storage.deleteAll();
+
+          return new Response(null, { status: 204 });
+        });
+      }
+
+      if (path === "/internal/account") {
+        const input = parseDeletion(await request.text());
+
+        if (Option.isNone(input)) return denied("Invalid request", 400);
+        const { owner, alias } = input.value;
+        this.ctx.storage.transactionSync(() => this.deleteAccount(owner, alias, Date.now()));
+
+        return new Response(null, { status: 204 });
+      }
+    }
 
     if (request.method === "GET" && path === "/api/inbox")
       return Response.json(this.threads(Date.now()));
