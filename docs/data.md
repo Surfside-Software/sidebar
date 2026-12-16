@@ -21,9 +21,9 @@ Handles remain reserved so a new person cannot inherit earlier messages.
 
 Invitation emails include a signed `/unsubscribe` link valid for 30 days.
 Confirming it stores a keyed digest of the recipient address in D1. Sidebar
-then skips invitation and sign-in emails across all workspaces. Invitations
-remain available in the app. Accepting one while signed in clears the entry.
-A recipient needs a current session or an unexpired code to do this.
+then skips invitation emails across all workspaces. Sign-in codes the person
+requests still arrive. Invitations remain available in the app. Accepting one
+while signed in clears the entry.
 
 The Worker verifies the OAuth issuer, MCP audience, scope, verified subject
 and active membership before forwarding an operation. Consent binds the

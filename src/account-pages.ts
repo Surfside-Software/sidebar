@@ -150,7 +150,7 @@ Inviter: ${quote(inviter)}
 
 To review the invitation, sign in within seven days at ${origin}/pilot
 
-Unsubscribe from invitations and sign-in codes:
+Stop all Sidebar invitations to this address:
 ${unsubscribe}`,
   };
 }

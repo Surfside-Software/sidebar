@@ -311,14 +311,14 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     if (!post)
       return page(
         "Stop Sidebar emails",
-        "<p>This stops invitations and sign-in codes for this address across all workspaces. You’ll need a signed-in session or an existing code to accept an invitation and resume mail.</p><button>Unsubscribe</button>",
+        "<p>This stops workspace invitations to this address across all of Sidebar. Sign-in codes you request yourself still arrive. Accepting an invitation while signed in turns invitations back on.</p><button>Unsubscribe</button>",
       );
 
     await db.unsubscribe(recipient);
 
     return page(
       "You’re unsubscribed",
-      '<p>Sidebar won’t send invitations or sign-in codes to this address. To resume mail, <a href="/pilot">accept an invitation</a> while signed in.</p>',
+      '<p>Sidebar won’t send invitations to this address. To turn them back on, <a href="/pilot">sign in</a> and accept an invitation.</p>',
       "",
       true,
     );
@@ -371,8 +371,6 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
       return local ? signIn("Use a pilot invitation address.") : codePage(false, email);
 
     if (otp === null) {
-      if (await db.unsubscribed(recipientKey(secret, email))) return codePage(local, email);
-
       if (
         !(await db.allow("code:" + email, local ? 50 : limits.codesPerAddressPerHour, hour)) ||
         !(await db.allow(

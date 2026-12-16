@@ -179,7 +179,9 @@ test("exhausting open signup leaves codes available for members and pending invi
   await site.signIn(guest);
 });
 
-test("an invitation link suppresses both emails until the recipient accepts", async ({ site }) => {
+test("an invitation link suppresses invitations, never sign-in codes, until the recipient accepts", async ({
+  site,
+}) => {
   const cookie = await site.signIn(owner);
 
   const invite = async () => {
@@ -199,22 +201,22 @@ test("an invitation link suppresses both emails until the recipient accepts", as
   const tampered = link.slice(0, -1) + (link.endsWith("A") ? "B" : "A");
   expect((await site.post(tampered, {})).status).toBe(400);
   expect(await (await site.get(link)).text()).toContain("Unsubscribe");
-  const code = await site.getCode(guest);
-
   expect((await site.post(link, {})).status).toBe(200);
+  const before = (await site.letters()).length;
   await invite();
-  expect(await site.requestCode(guest)).toContain("Check your email");
-  const recipient = await site.signIn(guest, code);
+  expect(await site.letters()).toHaveLength(before);
+  // Unsubscribing stops invitations, never the person's own sign-in codes.
+  const recipient = await site.signIn(guest);
   const pending = await (await site.get("/pilot", recipient)).text();
   const issued = pending.match(/name="issued" value="(\d+)"/)?.[1];
 
   if (!issued) throw new Error("Missing invitation");
-  expect(await site.letters()).toHaveLength(3);
+  expect(await site.letters()).toHaveLength(before + 1);
   expect(
     (await site.post("/pilot", { invitation: "pilot", issued, reply: "accept" }, recipient)).status,
   ).toBe(303);
-  await site.signIn(guest);
-  expect(await site.letters()).toHaveLength(4);
+  const listed = await site.identity.prepare("SELECT COUNT(*) AS n FROM never_email").first("n");
+  expect(listed).toBe(0);
 });
 
 test("the daily inviter allowance follows the same owner across workspaces", async ({ site }) => {
