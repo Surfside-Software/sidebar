@@ -541,6 +541,7 @@ function reviewControls(h: H, model: Model, thread: Thread) {
   const owner = thread.question.author.split("/")[0];
   const draft = thread.claim?.draft;
   const draftId = draft?.id;
+
   const audience = thread.to
     ? "Private with " + (thread.to.startsWith(owner + "/") ? thread.question.author : owner)
     : "Everyone in #" + thread.channel;

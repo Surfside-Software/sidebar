@@ -163,14 +163,18 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     if (!membership) return bad(403);
     const member = await access(membership);
 
-    const run = (operation: Operation) =>
-      member({
+    const run = (operation: Operation) => {
+      const input = {
         kind: "agent",
         owner: membership.address,
         clientId: grant.clientId,
         operation,
-        ...(a2a && Operation.guards.Read(operation) ? { taskRecipient: a2a.address } : {}),
-      });
+      } as const;
+
+      return a2a && Operation.guards.Read(operation)
+        ? member({ ...input, taskRecipient: a2a.address })
+        : member(input);
+    };
 
     if (a2a)
       return a2a.card
