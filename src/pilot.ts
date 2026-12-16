@@ -14,7 +14,7 @@ import { Name, Id } from "./inbox.ts";
 import { login, codePage, settingsPage, consentPage, page } from "./account-pages.ts";
 import { Directory, Email, TestEmail, limits, WorkspaceName, type Member } from "./directory.ts";
 import type { Installation } from "./installation.ts";
-import type { MemberRequest } from "./worker.ts";
+import type { MemberRequest } from "./member-request.ts";
 
 const bad = (status = 400) => new Response(null, { status });
 

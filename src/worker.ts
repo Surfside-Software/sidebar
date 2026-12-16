@@ -1,8 +1,8 @@
-import { limits, WorkspaceName } from "./directory.ts";
+import { limits } from "./directory.ts";
 import { ThreadStore } from "./thread-store.ts";
 import { liveClients, wakeHistory } from "./wake-history.ts";
 import { WakeStore } from "./wake-store.ts";
-import { WakeAction, WakeReview, wakeInfo } from "./wake.ts";
+import { wakeInfo } from "./wake.ts";
 import { EventStore } from "./event-store.ts";
 import { EventOperation } from "./events.ts";
 import { HookStore } from "./hook-store.ts";
@@ -17,8 +17,6 @@ import {
   Operation,
   defaults,
   Preferences,
-  Review,
-  Resolution,
   SetAccess,
   type AgentResult,
   type Notice,
@@ -39,90 +37,12 @@ import {
   visibleTo,
 } from "./exchange.ts";
 import { findMatch, matchesStatus } from "./find.ts";
-import {
-  channels as defaultChannels,
-  clients,
-  Change,
-  Address,
-  Channel,
-  Person,
-  Thread,
-  Client,
-} from "./inbox.ts";
+import { channels as defaultChannels, clients, Change, Address, Thread, Client } from "./inbox.ts";
 import { installation } from "./installation.ts";
+import { parseMember, type MemberContext, type MemberRequest } from "./member-request.ts";
 import { pilot } from "./pilot.ts";
 import { isSample, sampleThreads } from "./sample.ts";
 import { DirectoryAgentView, OwnAgentView, ViewerSnapshot } from "./view.ts";
-
-const Context = Schema.Struct({
-  space: WorkspaceName,
-  address: Person,
-  admin: Schema.Boolean,
-  people: Schema.Array(Person),
-  channels: Schema.Array(Channel),
-  origin: Schema.String,
-});
-
-const MemberRequest = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("remove"), owner: Person, target: Person }),
-  Schema.Struct({
-    kind: Schema.Literal("check"),
-    owner: Person,
-    clientId: Schema.String,
-    address: Address,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("grant"),
-    owner: Address,
-    clientId: Schema.String,
-    address: Address,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("browser"),
-    owner: Address,
-    revoke: Schema.optionalKey(Address),
-    wake: Schema.optionalKey(WakeReview),
-    review: Schema.optionalKey(Review),
-    resolve: Schema.optionalKey(Resolution),
-    triage: Schema.optionalKey(Triage),
-    feedback: Schema.optionalKey(FeedbackReview),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("view"),
-    owner: Address,
-    clientId: Schema.String,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("presence"),
-    owner: Address,
-    clientId: Schema.String,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("wake"),
-    owner: Address,
-    clientId: Schema.String,
-    operation: WakeAction,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("event"),
-    owner: Address,
-    clientId: Schema.String,
-    operation: EventOperation,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("agent"),
-    owner: Address,
-    clientId: Schema.String,
-    operation: Operation,
-    taskRecipient: Schema.optionalKey(Address),
-  }),
-]);
-
-export type MemberRequest = typeof MemberRequest.Type;
-
-const parseMember = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ context: Context, input: MemberRequest })),
-);
 
 const parseChange = Schema.decodeUnknownOption(Schema.fromJsonString(Change));
 
@@ -269,7 +189,7 @@ export class Workspace extends DurableObject {
     });
   }
 
-  private member(input: MemberRequest, now: number, context: typeof Context.Type) {
+  private member(input: MemberRequest, now: number, context: MemberContext) {
     const { owner } = input;
     const { admin, space, people, channels } = context;
 
@@ -449,7 +369,7 @@ export class Workspace extends DurableObject {
   private view(
     client: typeof Address.Type,
     now: number,
-    context: typeof Context.Type,
+    context: MemberContext,
     connections: ReadonlyArray<typeof Connection.Type>,
   ) {
     const owner = context.address;
@@ -520,7 +440,7 @@ export class Workspace extends DurableObject {
     client: Client,
     op: Operation,
     now: number,
-    context?: typeof Context.Type,
+    context?: MemberContext,
     taskRecipient?: string,
   ) {
     const admin = context?.admin ?? true;
