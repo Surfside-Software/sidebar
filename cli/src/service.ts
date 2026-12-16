@@ -171,7 +171,7 @@ async function control(command: string[]) {
   return (await child.exited) === 0;
 }
 
-export const ServiceAction = Schema.Literals(["install", "remove", "status"]);
+const ServiceAction = Schema.Literals(["install", "remove", "status"]);
 
 export const service = (profile: Selection, action: string) =>
   Effect.gen(function* () {

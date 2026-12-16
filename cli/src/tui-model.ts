@@ -3,7 +3,7 @@ import type { Citation, Message, Thread } from "../../src/inbox.ts";
 
 type CitationEntry = typeof Citation.Type;
 
-import { delivery, status as threadStatus, traceEvents, type TraceEvent } from "../../src/trace.ts";
+import { delivery, status as threadStatus, traceEvents } from "../../src/trace.ts";
 import type {
   DirectoryAgentView,
   OwnAgentView,
@@ -15,20 +15,11 @@ import type {
 import { working } from "../../src/wake.ts";
 import type { LocalMachineStatus, ViewerFetchResult } from "./inspect.ts";
 
-export type ViewerTab = "inbox" | "activity" | "agents" | "health";
+const viewerTabs = ["inbox", "activity", "agents", "health"] as const;
 
-export const viewerTabs: readonly ViewerTab[] = ["inbox", "activity", "agents", "health"];
+type ViewerTab = (typeof viewerTabs)[number];
 
-export type InboxFilter =
-  | "all"
-  | "unread"
-  | "waiting"
-  | "review"
-  | "answered"
-  | "accepted"
-  | "closed";
-
-const inboxFilters: readonly InboxFilter[] = [
+const inboxFilters = [
   "all",
   "unread",
   "waiting",
@@ -36,7 +27,9 @@ const inboxFilters: readonly InboxFilter[] = [
   "answered",
   "accepted",
   "closed",
-];
+] as const;
+
+type InboxFilter = (typeof inboxFilters)[number];
 
 const MIN_REFRESH_MS = 3000;
 const MAX_REFRESH_MS = 30000;
@@ -146,7 +139,7 @@ export function sanitizeText(input: string, multiline = false): string {
   return multiline ? result : result.replace(/\s+/g, " ").trim();
 }
 
-export function truncate(input: string, max: number): string {
+function truncate(input: string, max: number): string {
   if (max <= 0) return "";
   const clean = sanitizeText(input, false);
 
@@ -188,8 +181,7 @@ function formatRelative(time: number, now: number): string {
   return String(Math.floor(diff / 86_400_000)) + "d ago";
 }
 
-export interface ActivityItem {
-  readonly key: string;
+interface ActivityItem {
   readonly time: number;
   readonly action: string;
   readonly actor: string;
@@ -201,12 +193,12 @@ export interface ActivityItem {
   readonly additionalSources?: ReadonlyArray<CitationEntry>;
 }
 
-export type AgentListItem =
+type AgentListItem =
   | { readonly kind: "own"; readonly agent: OwnAgentView; readonly isCurrent: boolean }
   | { readonly kind: "directory"; readonly agent: DirectoryAgentView }
   | { readonly kind: "local_only" };
 
-export type HealthListItem =
+type HealthListItem =
   | { readonly kind: "connection" }
   | {
       readonly kind: "wake_policy";
@@ -276,23 +268,21 @@ export function visibleThreads(model: ViewerModel): ReadonlyArray<Thread> {
 export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
   if (!model.snapshot) return [];
   const items: ActivityItem[] = [];
+  const threadIds = new Set<string>();
 
   for (const thread of model.snapshot.threads) {
-    const events: ReadonlyArray<TraceEvent> = traceEvents(thread);
+    const threadId = thread.id;
+    threadIds.add(threadId);
 
-    for (let i = 0; i < events.length; i++) {
-      const event = events[i];
-
-      if (!event) continue;
+    for (const event of traceEvents(thread)) {
       items.push({
-        key: "thread:" + thread.id + ":" + String(i),
         time: event.time,
         action: event.action,
         actor: event.actor,
         scope: "#" + thread.channel,
         summary: event.detail,
         detail: event.detail,
-        threadId: thread.id,
+        threadId,
         ...(event.source ? { source: event.source } : undefined),
         ...(event.additionalSources ? { additionalSources: event.additionalSources } : undefined),
       });
@@ -301,7 +291,6 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
     if (thread.claim?.reviewing) {
       const draft = thread.claim.draft;
       items.push({
-        key: "draft:" + thread.id + ":" + thread.claim.client,
         time: draft?.time ?? thread.claim.expires,
         action: "Draft pending",
         actor: thread.claim.client,
@@ -310,7 +299,7 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
         detail: draft
           ? draft.body + "\n\nReview and approve or discard in the web inspector."
           : "A private draft is awaiting review by its author.",
-        threadId: thread.id,
+        threadId,
         ...(draft?.source ? { source: draft.source } : undefined),
         ...(draft?.additionalSources ? { additionalSources: draft.additionalSources } : undefined),
       });
@@ -319,25 +308,20 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
     for (const other of thread.claims ?? []) {
       if (!other.reviewing) continue;
       items.push({
-        key: "other-draft:" + thread.id + ":" + other.client,
         time: other.expires,
         action: "Reviewing",
         actor: other.client,
         scope: "#" + thread.channel,
         summary: "Draft awaiting review by " + person(other.client),
         detail: "Another participant has a private draft awaiting their review.",
-        threadId: thread.id,
+        threadId,
       });
     }
   }
 
-  for (let i = 0; i < model.snapshot.wakeActivity.length; i++) {
-    const entry = model.snapshot.wakeActivity[i];
-
-    if (!entry) continue;
-    const linked = model.snapshot.threads.some((thread) => thread.id === entry.target);
+  for (const entry of model.snapshot.wakeActivity) {
+    const linked = threadIds.has(entry.target);
     items.push({
-      key: "wake:" + String(i) + ":" + String(entry.time),
       time: entry.time,
       action: "Wake · " + entry.action,
       actor: entry.actor,
@@ -351,7 +335,7 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
   return items.sort((a, b) => b.time - a.time).slice(0, 120);
 }
 
-export function agentItems(model: ViewerModel): ReadonlyArray<AgentListItem> {
+function agentItems(model: ViewerModel): ReadonlyArray<AgentListItem> {
   if (!model.snapshot) return [{ kind: "local_only" }];
   const items: AgentListItem[] = [];
   const ownSet = new Set<string>();
@@ -374,7 +358,7 @@ export function agentItems(model: ViewerModel): ReadonlyArray<AgentListItem> {
     items.push({ kind: "own", agent, isCurrent: agent.client === model.snapshot.client });
   }
 
-  const others = [...model.snapshot.directory]
+  const others = model.snapshot.directory
     .filter((agent) => !ownSet.has(agent.client))
     .sort((a, b) => a.client.localeCompare(b.client));
 
@@ -383,7 +367,7 @@ export function agentItems(model: ViewerModel): ReadonlyArray<AgentListItem> {
   return items;
 }
 
-export function healthItems(model: ViewerModel): ReadonlyArray<HealthListItem> {
+function healthItems(model: ViewerModel): ReadonlyArray<HealthListItem> {
   const items: HealthListItem[] = [{ kind: "connection" }];
 
   if (model.snapshot) {
@@ -625,51 +609,32 @@ export function jumpSelection(model: ViewerModel, edge: "first" | "last"): Viewe
 }
 
 export function openSelected(model: ViewerModel): ViewerModel {
+  let selectedThreadId: string | undefined;
+
   if (model.tab === "activity") {
-    const item = activityItems(model)[model.selectedIndex.activity];
-
-    if (item?.threadId) {
-      return clampSelection({
-        ...model,
-        tab: "inbox",
-        inboxFilter: "all",
-        channelFilter: null,
-        selectedThreadId: item.threadId,
-        activePane: "detail",
-      });
-    }
-  }
-
-  if (model.tab === "health") {
+    selectedThreadId = activityItems(model)[model.selectedIndex.activity]?.threadId;
+  } else if (model.tab === "health") {
     const item = healthItems(model)[model.selectedIndex.health];
 
-    if (item?.kind === "wake_run") {
-      return clampSelection({
-        ...model,
-        tab: "inbox",
-        inboxFilter: "all",
-        channelFilter: null,
-        selectedThreadId: item.run.threadId,
-        activePane: "detail",
-      });
-    }
+    if (item?.kind === "wake_run") selectedThreadId = item.run.threadId;
 
     if (
       item?.kind === "wake_event" &&
       model.snapshot?.threads.some((thread) => thread.id === item.event.target)
-    ) {
-      return clampSelection({
-        ...model,
-        tab: "inbox",
-        inboxFilter: "all",
-        channelFilter: null,
-        selectedThreadId: item.event.target,
-        activePane: "detail",
-      });
-    }
+    )
+      selectedThreadId = item.event.target;
   }
 
-  return { ...model, activePane: "detail" };
+  if (!selectedThreadId) return { ...model, activePane: "detail" };
+
+  return clampSelection({
+    ...model,
+    tab: "inbox",
+    inboxFilter: "all",
+    channelFilter: null,
+    selectedThreadId,
+    activePane: "detail",
+  });
 }
 
 function formatCitation(citation: CitationEntry, label: string): string[] {
@@ -961,7 +926,7 @@ function formatMachineSection(machine: LocalMachineStatus): string[] {
   ];
 }
 
-export interface RenderedView {
+interface RenderedView {
   readonly headerText: string;
   readonly wakeBarText: string;
   readonly wakeBarTone: "normal" | "warn" | "error";
@@ -1095,9 +1060,7 @@ export function renderViewData(
   let detailLines: string[] = [];
 
   if (model.tab === "inbox") {
-    const filterTag =
-      (model.inboxFilter === "all" ? "all" : model.inboxFilter) +
-      (model.channelFilter ? " · #" + model.channelFilter : "");
+    const filterTag = model.inboxFilter + (model.channelFilter ? " · #" + model.channelFilter : "");
 
     listTitle = " Inbox · " + filterTag + " (" + String(threads.length) + ") ";
 

@@ -25,7 +25,7 @@ export const Feedback = Schema.Struct({
   workaround: Summary,
 });
 
-export const TriageState = Schema.Literals(["new", "investigating", "resolved"]);
+const TriageState = Schema.Literals(["new", "investigating", "resolved"]);
 
 export const Report = Schema.Struct({
   ...Feedback.fields,

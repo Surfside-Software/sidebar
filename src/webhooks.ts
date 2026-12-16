@@ -8,9 +8,9 @@ import {
 import { Schema } from "effect";
 import { Endpoint, questionEvent } from "./events.ts";
 
-export const Webhook = Schema.Struct({ url: Endpoint, secret: Schema.String });
+const Webhook = Schema.Struct({ url: Endpoint, secret: Schema.String });
 
-export type Webhook = typeof Webhook.Type;
+type Webhook = typeof Webhook.Type;
 
 const parse = Schema.decodeSync(Schema.fromJsonString(Webhook));
 const echo = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ challenge: Schema.String })));

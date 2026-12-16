@@ -7,12 +7,12 @@ export const AgentClient = Schema.Literals(agentClients);
 
 export type AgentClient = typeof AgentClient.Type;
 
-export interface Step {
+interface Step {
   readonly text: string;
   readonly code?: string;
 }
 
-export interface Guide {
+interface Guide {
   readonly label: string;
   readonly steps: ReadonlyArray<Step>;
   readonly note?: string;
@@ -106,11 +106,11 @@ export const prompts = {
 const handle = /^@[a-z][a-z0-9-]{0,31}/;
 
 /** The person part of a pilot address. Local demo names are not people. */
-export function personOf(address: string | undefined) {
+function personOf(address: string | undefined) {
   return address?.match(handle)?.[0];
 }
 
-export interface PersonRow {
+interface PersonRow {
   readonly handle: string;
   readonly you: boolean;
   readonly agents: ReadonlyArray<{ readonly address: string; readonly capabilities: string }>;
@@ -196,7 +196,7 @@ export function peopleOf(state: Directory): ReadonlyArray<PersonRow> {
     .sort((a, b) => Number(b.you) - Number(a.you) || a.handle.localeCompare(b.handle));
 }
 
-export interface Progress {
+interface Progress {
   readonly connected: boolean;
   readonly privateExchange: boolean;
 }

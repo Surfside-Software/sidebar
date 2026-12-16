@@ -66,7 +66,7 @@ async function installed(paths: InstallationPaths) {
   return prior;
 }
 
-export type Upgrade = {
+type Upgrade = {
   readonly release: string;
   readonly sha256: string;
   readonly from: string;

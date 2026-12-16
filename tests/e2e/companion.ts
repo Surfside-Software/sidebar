@@ -103,8 +103,6 @@ export async function responder(
 
     if (!status || status.state !== "pending") throw new Error("Proposal missing");
     await actor.manage({ agent: address, wake: "approve", policyId: status.id });
-
-    return status.id;
   }
 
   return {

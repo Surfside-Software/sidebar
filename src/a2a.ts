@@ -13,7 +13,7 @@ import type { Run } from "./operations.ts";
  * Only replies the recipient released become artifacts. Private drafts never leave the
  * workspace record.
  */
-export const protocolVersion = "1.0";
+const protocolVersion = "1.0";
 
 const prefix = "/a2a/agents/";
 const cardPath = "/.well-known/agent-card.json";
@@ -83,7 +83,7 @@ const parseResult = Schema.decodeOption(Schema.fromJsonString(AgentResult));
 const parseReason = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ message: Reason })));
 
 /** A JSON-RPC error with an A2A code. Only fixed, content-free messages cross this boundary. */
-export class A2AFailure extends Schema.TaggedError<A2AFailure, { readonly brand: unique symbol }>()(
+class A2AFailure extends Schema.TaggedError<A2AFailure, { readonly brand: unique symbol }>()(
   "A2AFailure",
   { code: Schema.Int, message: Schema.String },
 ) {}

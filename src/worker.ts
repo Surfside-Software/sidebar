@@ -43,6 +43,7 @@ import {
   Change,
   Address,
   Channel,
+  Id,
   Person,
   Thread,
   type Client,
@@ -135,6 +136,7 @@ const decodeConnection = Schema.decodeUnknownSync(Connection);
 
 const decodeProgress = Schema.decodeUnknownSync(
   Schema.Struct({
+    thread: Id,
     seen: Schema.Int,
     offered: Schema.Int,
     retryAt: Schema.Int,
@@ -264,7 +266,7 @@ export class Workspace extends DurableObject {
   private progress(thread: Thread, client: Client) {
     const [row] = this.sql
       .exec(
-        "SELECT seen,offered,retryAt,attempts FROM progress WHERE owner=? AND thread=?",
+        "SELECT thread,seen,offered,retryAt,attempts FROM progress WHERE owner=? AND thread=?",
         party(thread, client),
         thread.id,
       )
@@ -368,30 +370,33 @@ export class Workspace extends DurableObject {
         this.save(next);
       }
 
+      const directory: DirectoryAgentView[] = [];
+      const connections = [];
+
+      for (const entry of this.connections()) {
+        const { client } = entry;
+        const who = person(client);
+        const listed = entry.enabled && Schema.is(Address)(client) && people.includes(who);
+
+        if (who !== owner && !listed) continue;
+        const preferences = this.preferences(client);
+
+        if (listed) directory.push({ client, capabilities: preferences.capabilities });
+
+        if (who === owner)
+          connections.push({ ...entry, preferences, wake: this.wake.status(client, now) });
+      }
+
       return Response.json({
         owner,
         workspace: space,
         channels,
         admin,
         people,
-        directory: this.connections().flatMap((entry) =>
-          entry.enabled && Schema.is(Address)(entry.client) && people.includes(person(entry.client))
-            ? [{ client: entry.client, capabilities: this.preferences(entry.client).capabilities }]
-            : [],
-        ),
+        directory,
         reports: admin ? this.queue.list() : undefined,
         pendingFeedback: this.queue.pending(owner),
-        connections: this.connections().flatMap((entry) =>
-          person(entry.client) === owner
-            ? [
-                {
-                  ...entry,
-                  preferences: this.preferences(entry.client),
-                  wake: this.wake.status(entry.client, now),
-                },
-              ]
-            : [],
-        ),
+        connections,
         threads: this.records().flatMap((item) =>
           !isSample(item.id) && visibleTo(item, owner)
             ? [publicThread(forAgent(item, owner, now), owner)]
@@ -440,10 +445,13 @@ export class Workspace extends DurableObject {
       input.kind === "wake" ||
       input.kind === "presence"
     ) {
-      if (!this.connections().some((entry) => entry.enabled && entry.client === grant.address))
+      const connections = this.connections();
+
+      if (!connections.some((entry) => entry.enabled && entry.client === grant.address))
         return denied("Access denied", 403);
 
-      if (input.kind === "view") return Response.json(this.view(grant.address, now, context));
+      if (input.kind === "view")
+        return Response.json(this.view(grant.address, now, context, connections));
 
       if (input.kind === "presence") {
         if (this.preferences(grant.address).notices) this.wake.live(grant.address, now);
@@ -464,10 +472,14 @@ export class Workspace extends DurableObject {
   }
 
   /** Strictly read-only workspace snapshot for the live terminal viewer. Never mutates state. */
-  private view(client: typeof Address.Type, now: number, context: typeof Context.Type) {
+  private view(
+    client: typeof Address.Type,
+    now: number,
+    context: typeof Context.Type,
+    connections: ReadonlyArray<typeof Connection.Type>,
+  ) {
     const owner = context.address;
-    const threads: Thread[] = [];
-    const unread: string[] = [];
+    const page: Thread[] = [];
     const visibleIds = new Set<string>();
     const unreadQuery = Operation.cases.Inbox.make({ status: "unread" });
 
@@ -475,23 +487,49 @@ export class Workspace extends DurableObject {
       if (isSample(row.id) || !visibleTo(row, client)) continue;
       visibleIds.add(row.id);
 
-      if (threads.length >= 100) continue;
-      const seen = this.progress(row, client)?.seen ?? -1;
+      if (page.length < 100) page.push(row);
+    }
 
-      if (matchesStatus(row, unreadQuery, client, seen)) unread.push(row.id);
-      threads.push(publicThread(forAgent(row, client, now), client, false));
+    // Bind each visible thread to its own read identity, including same-person questions.
+    const seen = new Map<string, number>();
+
+    if (page.length) {
+      const owners = Object.fromEntries(page.map((row) => [row.id, party(row, client)]));
+
+      for (const row of this.sql
+        .exec(
+          `SELECT thread,seen,offered,retryAt,attempts FROM json_each(?) AS requested
+           JOIN progress ON owner=requested.value AND thread=requested.key`,
+          JSON.stringify(owners),
+        )
+        .toArray()) {
+        const position = decodeProgress(row);
+        seen.set(position.thread, position.seen);
+      }
+    }
+
+    const unread: string[] = [];
+    const threads: Thread[] = [];
+
+    for (const row of page) {
+      if (matchesStatus(row, unreadQuery, client, seen.get(row.id) ?? -1)) unread.push(row.id);
+
+      threads.push(publicThread(forAgent(row, client, now), client));
     }
 
     const live = this.wake.liveClients(owner, now);
     const ownAgents: OwnAgentView[] = [];
     const directory: DirectoryAgentView[] = [];
 
-    for (const entry of this.connections()) {
+    for (const entry of connections) {
       if (!Schema.is(Address)(entry.client)) continue;
       const entryOwner = person(entry.client);
+      const listed = entry.enabled && context.people.includes(entryOwner);
+
+      if (entryOwner !== owner && !listed) continue;
+      const prefs = this.preferences(entry.client);
 
       if (entryOwner === owner) {
-        const prefs = this.preferences(entry.client);
         const wake = this.wake.viewStatus(entry.client, now);
         ownAgents.push(
           OwnAgentView.make({
@@ -507,10 +545,10 @@ export class Workspace extends DurableObject {
         );
       }
 
-      if (entry.enabled && context.people.includes(entryOwner)) {
-        const { capabilities } = this.preferences(entry.client);
-        directory.push(DirectoryAgentView.make({ client: entry.client, capabilities }));
-      }
+      if (listed)
+        directory.push(
+          DirectoryAgentView.make({ client: entry.client, capabilities: prefs.capabilities }),
+        );
     }
 
     return ViewerSnapshot.make({
@@ -564,16 +602,17 @@ export class Workspace extends DurableObject {
 
     if (Operation.guards.Discover(op)) {
       const wake = this.wake.status(client, now);
+      const preferences = this.preferences(client);
 
       return Response.json({
         ...result([]),
         people: context?.people ?? [
           ...new Set(agents.flatMap((agent) => (agent.startsWith("@") ? [person(agent)] : []))),
         ],
-        preferences: this.preferences(client),
+        preferences,
         wake: wake && wakeInfo(wake),
         profiles: agents.flatMap((agent) => {
-          const { capabilities } = this.preferences(agent);
+          const { capabilities } = agent === client ? preferences : this.preferences(agent);
 
           return capabilities && agent.startsWith("@") ? [{ agent, capabilities }] : [];
         }),

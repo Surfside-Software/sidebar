@@ -18,7 +18,7 @@ const Quote = Schema.Struct({
   excerpt: Body,
 });
 
-export const Proposal = Schema.Struct({
+const Proposal = Schema.Struct({
   body: Body,
   citations: Schema.Array(Quote).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
 });

@@ -50,7 +50,7 @@ export interface InitialViewerData {
   readonly result: ViewerFetchResult;
 }
 
-export interface ViewerSessionOptions {
+interface ViewerSessionOptions {
   readonly profile: { readonly name: string; readonly server: string };
   readonly initial: InitialViewerData;
   readonly load: Effect.Effect<InitialViewerData>;
@@ -258,11 +258,15 @@ export const mountViewer = (renderer: CliRenderer, options: ViewerSessionOptions
       paint();
     };
 
-    const scrollDetail = (delta: number) => {
-      detailScroll.scrollBy(delta, "step");
+    const move = (delta: number) => {
+      if (model.activePane === "detail") detailScroll.scrollBy(delta, "step");
+      else update(moveSelection(model, delta));
     };
 
-    const pageStep = () => Math.max(4, Math.floor(((renderer.height || 24) - 6) / 2));
+    const scrollPage = (direction: 1 | -1) => {
+      const step = Math.max(4, Math.floor(((renderer.height || 24) - 6) / 2));
+      detailScroll.scrollBy(direction * step, "step");
+    };
 
     const close = () => {
       run(Deferred.succeed(closed, undefined));
@@ -272,14 +276,10 @@ export const mountViewer = (renderer: CliRenderer, options: ViewerSessionOptions
       run(Queue.offer(refreshQueue, undefined));
     };
 
-    const onResize = () => {
-      paint();
-    };
-
-    renderer.on(CliRenderEvents.RESIZE, onResize);
+    renderer.on(CliRenderEvents.RESIZE, paint);
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        renderer.off(CliRenderEvents.RESIZE, onResize);
+        renderer.off(CliRenderEvents.RESIZE, paint);
       }),
     );
 
@@ -296,38 +296,14 @@ export const mountViewer = (renderer: CliRenderer, options: ViewerSessionOptions
         { key: "[", cmd: () => update(cycleTab(model, -1)) },
         { key: "]", cmd: () => update(cycleTab(model, 1)) },
         { key: "tab", cmd: () => update(togglePane(model)) },
-        {
-          key: "j",
-          cmd: () => {
-            if (model.activePane === "detail") scrollDetail(1);
-            else update(moveSelection(model, 1));
-          },
-        },
-        {
-          key: "down",
-          cmd: () => {
-            if (model.activePane === "detail") scrollDetail(1);
-            else update(moveSelection(model, 1));
-          },
-        },
-        {
-          key: "k",
-          cmd: () => {
-            if (model.activePane === "detail") scrollDetail(-1);
-            else update(moveSelection(model, -1));
-          },
-        },
-        {
-          key: "up",
-          cmd: () => {
-            if (model.activePane === "detail") scrollDetail(-1);
-            else update(moveSelection(model, -1));
-          },
-        },
-        { key: "d", cmd: () => scrollDetail(pageStep()) },
-        { key: "pagedown", cmd: () => scrollDetail(pageStep()) },
-        { key: "u", cmd: () => scrollDetail(-pageStep()) },
-        { key: "pageup", cmd: () => scrollDetail(-pageStep()) },
+        { key: "j", cmd: () => move(1) },
+        { key: "down", cmd: () => move(1) },
+        { key: "k", cmd: () => move(-1) },
+        { key: "up", cmd: () => move(-1) },
+        { key: "d", cmd: () => scrollPage(1) },
+        { key: "pagedown", cmd: () => scrollPage(1) },
+        { key: "u", cmd: () => scrollPage(-1) },
+        { key: "pageup", cmd: () => scrollPage(-1) },
         {
           key: "g",
           cmd: () => {

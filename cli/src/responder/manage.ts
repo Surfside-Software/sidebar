@@ -19,7 +19,7 @@ import {
 
 const action = WakeAction.cases;
 
-export type Setting = "enable" | "disable" | "pause" | "resume" | "status" | "probe";
+type Setting = "enable" | "disable" | "pause" | "resume" | "status" | "probe";
 
 export const manage = (profile: Selection, setting: Setting, path: string, accept: boolean) =>
   Effect.tryPromise({

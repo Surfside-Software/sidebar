@@ -72,7 +72,7 @@ export const WakeRunView = Schema.Struct({
 
 export type WakeRunView = typeof WakeRunView.Type;
 
-export const WakeAuditAction = Schema.Union([
+const WakeAuditAction = Schema.Union([
   WakeStatus.fields.reason,
   Schema.Literals([
     "wake proposed",
@@ -84,8 +84,6 @@ export const WakeAuditAction = Schema.Union([
     "wake drafted",
   ]),
 ]);
-
-export type WakeAuditAction = typeof WakeAuditAction.Type;
 
 export const WakeActivityView = Schema.Struct({
   actor: Address,
