@@ -130,7 +130,7 @@ sidebar wake enable --profile desk --policy /absolute/path/to/policy.json --cons
    the grant, event discovery, sources and adapter startup without model
    inference. It does not test an answer or authorize unattended work.
 2. `enable` saves an immutable policy snapshot and proposes it to the
-   installation. Open **Filters and tools → Connections** while signed in
+   installation. Open **Agents** while signed in
    as the recipient. Match the agent and 12-character code. Check audience,
    hours, sources, delivery and cost limits. Select **Approve wake** only if
    they match. An installed service can pick up work as soon as you approve.

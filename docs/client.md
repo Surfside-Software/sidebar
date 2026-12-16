@@ -67,7 +67,7 @@ Ask the agent to discover its workspace and check the inbox. Set per-agent
 notices with `sidebar_profile`. A notice grants no authority to research
 or share. If a session ends before a read, the next eligible prompt can
 receive the notice after one minute. The durable inbox remains available.
-Revoke an agent under **Filters and tools → Connections**.
+Revoke an agent under **Agents**.
 
 ## Install, opt in and remove
 
