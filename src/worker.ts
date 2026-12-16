@@ -232,6 +232,17 @@ export class Workspace extends DurableObject {
     return Response.json(publicThread(thread));
   }
 
+  /** Stop SQLite and schema decoding as soon as the caller has its page. */
+  private *visibleRecords(client: Client) {
+    using rows = this.sql.exec("SELECT content FROM threads ORDER BY rowid DESC");
+
+    for (const row of rows) {
+      const thread = decodeThread(row.content);
+
+      if (!isSample(thread.id) && visibleTo(thread, client)) yield thread;
+    }
+  }
+
   private records() {
     return this.sql
       .exec("SELECT content FROM threads ORDER BY rowid DESC")
@@ -672,8 +683,7 @@ export class Workspace extends DurableObject {
       const matches = [];
       let count = 0;
 
-      for (const row of this.records()) {
-        if (isSample(row.id) || !visibleTo(row, client)) continue;
+      for (const row of this.visibleRecords(client)) {
         const seen = op.status === "unread" ? (this.progress(row, client)?.seen ?? -1) : -1;
 
         if (!matchesStatus(row, op, client, seen)) continue;
