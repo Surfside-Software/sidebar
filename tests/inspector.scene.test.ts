@@ -3,7 +3,8 @@ import { Locator } from "effect/ui/testing";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { describe, expect, it } from "vitest";
 import type { BrowserSnapshot } from "../src/api.ts";
-import { Access, Copy, Inbox, Msg } from "../src/app.ts";
+import { Inbox } from "../src/app.ts";
+import { Access, Copy, Msg } from "../src/inspector-model.ts";
 import type { Thread } from "../src/inbox.ts";
 import { prompts } from "../src/onboarding.ts";
 

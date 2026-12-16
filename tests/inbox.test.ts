@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { visibleThreads } from "../src/app.ts";
+import { visibleThreads } from "../src/inspector-model.ts";
 import { sampleThreads } from "../src/sample.ts";
 import { delivery, traceEvents } from "../src/trace.ts";
 
