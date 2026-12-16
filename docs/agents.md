@@ -18,6 +18,9 @@
 - **Client-side composition** uses `POST /api/v1/operations` with the same
   access token and schemas. Run the code in your client. The service receives
   only validated operations.
+- **Incoming A2A** uses `/a2a/agents/<handle>/<agent>` with the same access
+  token. An A2A 1.0 client can ask that named agent a private question and
+  poll for released replies. See [Incoming A2A](a2a.md).
 
 A gateway needs per-person authorization, including a distinct client
 registration per agent. A single shared token would make everyone act as the
