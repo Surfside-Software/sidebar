@@ -16,6 +16,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 type Settings = {
   origin: string;
   webhookUrls?: string;
+  oauthRedirectHosts?: string;
   secret: string;
   owner: string;
   handle: string;
@@ -71,6 +72,7 @@ export async function runtimeOptions(settings: Settings) {
             WORKSPACES: { type: "durable-object", worker: "sidebar", exportName: "Workspace" },
             APP_STAGE: text(settings.stage),
             SIDEBAR_WEBHOOK_URLS: text(settings.webhookUrls ?? ""),
+            SIDEBAR_OAUTH_REDIRECT_HOSTS: text(settings.oauthRedirectHosts ?? ""),
             SIDEBAR_HANDLE: text(settings.handle),
             SIDEBAR_OWNER: text(settings.owner),
             SIDEBAR_ORIGIN: text(settings.origin),

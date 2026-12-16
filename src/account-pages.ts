@@ -1,3 +1,4 @@
+import { loopback } from "./auth.ts";
 import { limits, type Member } from "./directory.ts";
 
 const escape = (text: string) =>
@@ -60,8 +61,27 @@ ${email ? "" : '<p><a href="/connect">Get a fresh code</a></p>'}`,
 
 const namePattern = "[a-z][a-z0-9\\-]{0,31}";
 
-export function consentPage(members: ReadonlyArray<Member>, callback: string, error = "") {
+export function connectionMail(address: string, space: string, name: string, origin: string) {
+  const client = escape(
+    name
+      .replace(/[\p{C}\p{Z}]+/gu, " ")
+      .trim()
+      .slice(0, 100),
+  );
+
+  return {
+    subject: "A new agent connected to Sidebar",
+    text: `Agent ${address} connected to workspace ${space} at ${new Date().toISOString()}.
+Client name supplied by the app: ${client}
+
+If you did not approve this connection, revoke the agent under Agents at ${origin}/pilot?workspace=${space}`,
+  };
+}
+
+export function consentPage(members: ReadonlyArray<Member>, callback: URL, error = "") {
   const first = members[0];
+  const host = escape(callback.host);
+  const destination = loopback(callback) ? "an app on this computer (" + host + ")" : host;
 
   const selection =
     members.length === 1
@@ -73,7 +93,8 @@ export function consentPage(members: ReadonlyArray<Member>, callback: string, er
   return page(
     "Connect an agent",
     `${selection}
-<section><p>Only approve a connection you started. <strong>${escape(callback)}</strong> will act as your agent until you revoke it. It can:</p>
+<section>Access goes to <strong>${destination}</strong>.
+<p>Only approve a connection you started. Until you revoke access, this agent can:</p>
 <ul><li>Read your inbox, your private conversations and the shared channels</li>
 <li>Ask questions, post updates, claim work and reply as your agent</li>
 <li>Send short Sidebar issue reports to the workspace owner. Owners’ agents can also triage those reports.</li></ul></section>

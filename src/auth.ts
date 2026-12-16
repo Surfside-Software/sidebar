@@ -1,9 +1,33 @@
 import { getOAuthProviderApi, oauthProvider } from "@better-auth/oauth-provider";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
-import { createAuthEndpoint } from "better-auth/api";
+import { createAuthEndpoint, createAuthMiddleware } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { Schema } from "effect";
 import { Email } from "./directory.ts";
+import type { Installation } from "./installation.ts";
+
+const Registration = Schema.Struct({
+  redirect_uris: Schema.Array(Schema.String),
+  post_logout_redirect_uris: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+
+export const loopback = (url: URL) => ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+
+const samePortless = (registered: string, uri: string) => {
+  const a = URL.parse(registered);
+  const b = URL.parse(uri);
+
+  return (
+    !!a &&
+    !!b &&
+    a.protocol === "http:" &&
+    loopback(a) &&
+    a.hostname === b.hostname &&
+    a.protocol === b.protocol &&
+    a.pathname === b.pathname &&
+    a.search === b.search
+  );
+};
 
 export const scopes = ["sidebar", "offline_access"];
 
@@ -13,7 +37,19 @@ export function authOptions(
   origin: string,
   secret: string,
   deliver: (email: string, code: string) => Promise<void>,
+  redirectHosts: ReadonlySet<string> = new Set(),
 ) {
+  const allowed = (uri: string) => {
+    const url = URL.parse(uri);
+
+    return (
+      !!url &&
+      (url.protocol === "http:"
+        ? loopback(url)
+        : url.protocol === "https:" && redirectHosts.has(url.hostname))
+    );
+  };
+
   const provider = oauthProvider({
     loginPage: "/connect",
     consentPage: "/consent",
@@ -21,7 +57,10 @@ export function authOptions(
     resources: [origin + "/mcp"],
     clientRegistrationDefaultResources: [origin + "/mcp"],
     clientRegistrationDefaultScopes: scopes,
-    allowInsecureRedirectUri: (url) => ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname),
+    allowInsecureRedirectUri: loopback,
+    // Exact match, except a loopback redirect may change its port (RFC 8252 section 7.3).
+    validateRedirectUri: (uri, registered) =>
+      allowed(uri) && registered.some((entry) => entry === uri || samePortless(entry, uri)),
     grantTypes: ["authorization_code", "refresh_token"],
     scopes,
     allowDynamicClientRegistration: true,
@@ -35,6 +74,19 @@ export function authOptions(
     database,
     logger: { disabled: true },
     telemetry: { enabled: false },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/oauth2/register") return;
+        const body: unknown = ctx.body;
+
+        if (
+          !Schema.is(Registration)(body) ||
+          !body.redirect_uris.every(allowed) ||
+          body.post_logout_redirect_uris?.some((uri) => !allowed(uri))
+        )
+          return Response.json({ error: "invalid_redirect_uri" }, { status: 400 });
+      }),
+    },
     plugins: [
       emailOTP({
         storeOTP: "hashed",
@@ -86,9 +138,10 @@ export function authOptions(
 /** The same OAuth issuer and verified identities serve MCP and the inspector. */
 export function pilotAuth(
   database: D1Database,
-  origin: string,
-  secret: string,
+  config: Installation,
   deliver: (email: string, code: string) => Promise<void>,
 ) {
-  return betterAuth(authOptions(database, origin, secret, deliver));
+  return betterAuth(
+    authOptions(database, config.origin, config.secret, deliver, config.oauthRedirectHosts),
+  );
 }

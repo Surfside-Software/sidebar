@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { consentPage, login, settingsPage } from "../src/account-pages.ts";
+import { connectionMail, consentPage, login, settingsPage } from "../src/account-pages.ts";
 import type { Thread } from "../src/inbox.ts";
 import {
   agentClients,
@@ -155,17 +155,26 @@ describe("account pages", () => {
   });
 
   it("show the invited handle and the agent address before granting access", async () => {
-    const html = await consentPage([member], "http://127.0.0.1:4100").text();
+    const html = await consentPage([member], new URL("http://127.0.0.1:4100")).text();
 
     expect(html).toContain("<strong>@sam</strong> in <strong>pilot</strong>");
     expect(html).toContain("People address this agent as @sam/name");
-    expect(html).toContain("http://127.0.0.1:4100</strong> will act as your agent");
+    expect(html).toContain("<strong>an app on this computer (127.0.0.1:4100)</strong>");
   });
 
-  it("escape the callback origin", async () => {
-    const html = await consentPage([member], "http://<x>").text();
+  it("show the hosted destination without the callback path or query", async () => {
+    const url = new URL("https://app.example.org/callback?name=other.example.org");
+    const html = await consentPage([member], url).text();
 
-    expect(html).toContain("http://&lt;x&gt;");
+    expect(html).toContain("<strong>app.example.org</strong>");
+    expect(html).not.toContain("other.example.org");
+  });
+
+  it("keep client text out of the subject and on one escaped line", () => {
+    const mail = connectionMail("@sam/work", "pilot", "App <one>\r\n& two", origin);
+
+    expect(mail.subject).toBe("A new agent connected to Sidebar");
+    expect(mail.text).toContain("App &lt;one&gt; &amp; two");
   });
 
   it("tell members who manages invitations", async () => {
