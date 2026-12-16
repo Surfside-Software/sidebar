@@ -203,7 +203,7 @@ export class WakeStore {
     return active;
   }
 
-  recentRuns(owner: string, visible: ReadonlySet<string>, limit = 20): ReadonlyArray<WakeRunView> {
+  recentRuns(owner: string, limit = 20): ReadonlyArray<WakeRunView> {
     const runs: WakeRunView[] = [];
 
     for (const row of this.sql
@@ -215,7 +215,6 @@ export class WakeStore {
       .toArray()) {
       const parsed = decodeRecentRun(row);
 
-      if (!visible.has(parsed.id)) continue;
       runs.push(
         WakeRunView.make({
           threadId: parsed.id,
@@ -231,11 +230,7 @@ export class WakeStore {
     return runs;
   }
 
-  recentActivity(
-    owner: string,
-    visible: ReadonlySet<string>,
-    limit = 25,
-  ): ReadonlyArray<WakeActivityView> {
+  recentActivity(owner: string): ReadonlyArray<WakeActivityView> {
     const entries: WakeActivityView[] = [];
 
     for (const row of this.sql
@@ -246,13 +241,7 @@ export class WakeStore {
       .toArray()) {
       const parsed = parseActivity(row);
 
-      if (Option.isNone(parsed)) continue;
-      const item = parsed.value;
-
-      if (!item.target.startsWith(owner + "/") && !visible.has(item.target)) continue;
-      entries.push(item);
-
-      if (entries.length === limit) break;
+      if (Option.isSome(parsed)) entries.push(parsed.value);
     }
 
     return entries;

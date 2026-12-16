@@ -491,14 +491,36 @@ export class Workspace extends DurableObject {
   ) {
     const owner = context.address;
     const page: Thread[] = [];
-    const visibleIds = new Set<string>();
     const unreadQuery = Operation.cases.Inbox.make({ status: "unread" });
 
-    for (const row of this.records()) {
-      if (isSample(row.id) || !visibleTo(row, client)) continue;
-      visibleIds.add(row.id);
+    for (const row of this.visibleRecords(client)) {
+      page.push(row);
 
-      if (page.length < 100) page.push(row);
+      if (page.length === 100) break;
+    }
+
+    // Wake history can reference older conversations. Authorize just those IDs
+    // against current threads, keeping the original limits before/after filtering.
+    const runs = this.wake.recentRuns(owner);
+    const activity = this.wake.recentActivity(owner);
+    const visibleIds = new Set(page.map((thread) => thread.id));
+    const targets = new Set(runs.map((run) => run.threadId));
+
+    for (const entry of activity) {
+      if (!entry.target.startsWith(owner + "/")) targets.add(entry.target);
+    }
+
+    for (const id of visibleIds) targets.delete(id);
+
+    if (targets.size) {
+      for (const row of this.sql.exec(
+        "SELECT content FROM threads WHERE id IN (SELECT value FROM json_each(?))",
+        JSON.stringify([...targets]),
+      )) {
+        const thread = decodeThread(row.content);
+
+        if (!isSample(thread.id) && visibleTo(thread, client)) visibleIds.add(thread.id);
+      }
     }
 
     // Bind each visible thread to its own read identity, including same-person questions.
@@ -573,8 +595,10 @@ export class Workspace extends DurableObject {
       unread,
       ownAgents,
       directory,
-      wakeRuns: this.wake.recentRuns(owner, visibleIds),
-      wakeActivity: this.wake.recentActivity(owner, visibleIds),
+      wakeRuns: runs.filter((run) => visibleIds.has(run.threadId)),
+      wakeActivity: activity
+        .filter((entry) => entry.target.startsWith(owner + "/") || visibleIds.has(entry.target))
+        .slice(0, 25),
     });
   }
 
