@@ -8,7 +8,7 @@ import { install } from "./install.ts";
 import { service } from "./service.ts";
 import type { Selection } from "./profiles.ts";
 
-export async function ask(question: string) {
+async function ask(question: string) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return "";
   const input = createInterface({ input: process.stdin, output: process.stdout });
 

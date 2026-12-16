@@ -18,7 +18,7 @@ export function clientFor(author: string) {
 
 type Message = Thread["question"];
 
-export interface TraceEvent {
+interface TraceEvent {
   readonly time: number;
   readonly actor: string;
   readonly action:

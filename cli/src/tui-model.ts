@@ -3,7 +3,7 @@ import type { Citation, Message, Thread } from "../../src/inbox.ts";
 
 type CitationEntry = typeof Citation.Type;
 
-import { delivery, status as threadStatus, traceEvents, type TraceEvent } from "../../src/trace.ts";
+import { delivery, status as threadStatus, traceEvents } from "../../src/trace.ts";
 import type {
   DirectoryAgentView,
   OwnAgentView,
@@ -15,18 +15,11 @@ import type {
 import { working } from "../../src/wake.ts";
 import type { LocalMachineStatus, ViewerFetchResult } from "./inspect.ts";
 
-export type ViewerTab = "inbox" | "activity" | "agents" | "health";
+type ViewerTab = "inbox" | "activity" | "agents" | "health";
 
-export const viewerTabs: readonly ViewerTab[] = ["inbox", "activity", "agents", "health"];
+const viewerTabs: readonly ViewerTab[] = ["inbox", "activity", "agents", "health"];
 
-export type InboxFilter =
-  | "all"
-  | "unread"
-  | "waiting"
-  | "review"
-  | "answered"
-  | "accepted"
-  | "closed";
+type InboxFilter = "all" | "unread" | "waiting" | "review" | "answered" | "accepted" | "closed";
 
 const inboxFilters: readonly InboxFilter[] = [
   "all",
@@ -146,7 +139,7 @@ export function sanitizeText(input: string, multiline = false): string {
   return multiline ? result : result.replace(/\s+/g, " ").trim();
 }
 
-export function truncate(input: string, max: number): string {
+function truncate(input: string, max: number): string {
   if (max <= 0) return "";
   const clean = sanitizeText(input, false);
 
@@ -188,8 +181,7 @@ function formatRelative(time: number, now: number): string {
   return String(Math.floor(diff / 86_400_000)) + "d ago";
 }
 
-export interface ActivityItem {
-  readonly key: string;
+interface ActivityItem {
   readonly time: number;
   readonly action: string;
   readonly actor: string;
@@ -201,12 +193,12 @@ export interface ActivityItem {
   readonly additionalSources?: ReadonlyArray<CitationEntry>;
 }
 
-export type AgentListItem =
+type AgentListItem =
   | { readonly kind: "own"; readonly agent: OwnAgentView; readonly isCurrent: boolean }
   | { readonly kind: "directory"; readonly agent: DirectoryAgentView }
   | { readonly kind: "local_only" };
 
-export type HealthListItem =
+type HealthListItem =
   | { readonly kind: "connection" }
   | {
       readonly kind: "wake_policy";
@@ -278,14 +270,8 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
   const items: ActivityItem[] = [];
 
   for (const thread of model.snapshot.threads) {
-    const events: ReadonlyArray<TraceEvent> = traceEvents(thread);
-
-    for (let i = 0; i < events.length; i++) {
-      const event = events[i];
-
-      if (!event) continue;
+    for (const event of traceEvents(thread)) {
       items.push({
-        key: "thread:" + thread.id + ":" + String(i),
         time: event.time,
         action: event.action,
         actor: event.actor,
@@ -301,7 +287,6 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
     if (thread.claim?.reviewing) {
       const draft = thread.claim.draft;
       items.push({
-        key: "draft:" + thread.id + ":" + thread.claim.client,
         time: draft?.time ?? thread.claim.expires,
         action: "Draft pending",
         actor: thread.claim.client,
@@ -319,7 +304,6 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
     for (const other of thread.claims ?? []) {
       if (!other.reviewing) continue;
       items.push({
-        key: "other-draft:" + thread.id + ":" + other.client,
         time: other.expires,
         action: "Reviewing",
         actor: other.client,
@@ -331,13 +315,9 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
     }
   }
 
-  for (let i = 0; i < model.snapshot.wakeActivity.length; i++) {
-    const entry = model.snapshot.wakeActivity[i];
-
-    if (!entry) continue;
+  for (const entry of model.snapshot.wakeActivity) {
     const linked = model.snapshot.threads.some((thread) => thread.id === entry.target);
     items.push({
-      key: "wake:" + String(i) + ":" + String(entry.time),
       time: entry.time,
       action: "Wake · " + entry.action,
       actor: entry.actor,
@@ -351,7 +331,7 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
   return items.sort((a, b) => b.time - a.time).slice(0, 120);
 }
 
-export function agentItems(model: ViewerModel): ReadonlyArray<AgentListItem> {
+function agentItems(model: ViewerModel): ReadonlyArray<AgentListItem> {
   if (!model.snapshot) return [{ kind: "local_only" }];
   const items: AgentListItem[] = [];
   const ownSet = new Set<string>();
@@ -383,7 +363,7 @@ export function agentItems(model: ViewerModel): ReadonlyArray<AgentListItem> {
   return items;
 }
 
-export function healthItems(model: ViewerModel): ReadonlyArray<HealthListItem> {
+function healthItems(model: ViewerModel): ReadonlyArray<HealthListItem> {
   const items: HealthListItem[] = [{ kind: "connection" }];
 
   if (model.snapshot) {
@@ -961,7 +941,7 @@ function formatMachineSection(machine: LocalMachineStatus): string[] {
   ];
 }
 
-export interface RenderedView {
+interface RenderedView {
   readonly headerText: string;
   readonly wakeBarText: string;
   readonly wakeBarTone: "normal" | "warn" | "error";

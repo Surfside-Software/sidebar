@@ -32,7 +32,7 @@ export const inspect = (profile: Selection) =>
     };
   });
 
-export type Status = Effect.Success<ReturnType<typeof inspect>>;
+type Status = Effect.Success<ReturnType<typeof inspect>>;
 
 export function lines(status: Status) {
   const wake = status.wake;
@@ -59,7 +59,7 @@ export function lines(status: Status) {
   ];
 }
 
-export interface LocalWakeSummary {
+interface LocalWakeSummary {
   readonly configured: boolean;
   readonly integrityError?: boolean;
   readonly fingerprint?: string;
@@ -88,7 +88,7 @@ export type ViewerFetchResult =
 const parseSnapshot = Schema.decodeOption(Schema.fromJsonString(ViewerSnapshot));
 
 /** Read local machine capabilities and wake metadata without side effects or secrets. */
-export const readLocalMachineStatus = (profile: Selection) =>
+const readLocalMachineStatus = (profile: Selection) =>
   Effect.gen(function* () {
     const enabledHooks = yield* hooks(profile).pipe(Effect.orElseSucceed(() => []));
     const detected = detect();
@@ -212,7 +212,7 @@ const fallbackViewerFetch = (profile: Selection) =>
   );
 
 /** Fetch the strictly read-only viewer snapshot without mutating presence, read state or leases. */
-export const fetchViewerSnapshot = (profile: Selection): Effect.Effect<ViewerFetchResult> =>
+const fetchViewerSnapshot = (profile: Selection): Effect.Effect<ViewerFetchResult> =>
   Effect.gen(function* () {
     const response = yield* Effect.tryPromise({
       try: async (signal) => {

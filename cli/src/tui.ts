@@ -50,7 +50,7 @@ export interface InitialViewerData {
   readonly result: ViewerFetchResult;
 }
 
-export interface ViewerSessionOptions {
+interface ViewerSessionOptions {
   readonly profile: { readonly name: string; readonly server: string };
   readonly initial: InitialViewerData;
   readonly load: Effect.Effect<InitialViewerData>;

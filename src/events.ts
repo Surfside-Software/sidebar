@@ -21,8 +21,6 @@ export const Occurrence = Schema.Struct({
   data: Schema.Struct({ threadId: Id }),
 });
 
-export type Occurrence = typeof Occurrence.Type;
-
 const Positioned = Schema.Struct({ ...Occurrence.fields, cursor: Cursor });
 
 const page = {
