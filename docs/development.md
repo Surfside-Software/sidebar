@@ -69,9 +69,13 @@ npm, pnpm and Bun available. This stages the current native package and
 launcher under release/, packs both and serves them on an ephemeral
 loopback registry for npx, bunx and pnpm dlx. It also changes one isolated
 copy to verify rejection. No publishing credentials are required.
+`pnpm test:launcher` is the part that also works on Windows. It runs the
+launcher beside the staged platform package and checks digest refusal,
+without a registry or package manager.
 
 The Native client workflow runs native tests on glibc Linux and macOS
-(x64 and arm64) and Windows x64. Manual runs collect the binaries, build
+(x64 and arm64) and Windows x64. The launcher check runs on all five.
+The package-runner check runs on the four Linux and macOS runners. Manual runs collect the binaries, build
 an exact set of platform packages, and generate SHA256SUMS and npm
 tarballs. See the [release guide](release.md) for licensing, draft modes,
 Sigstore verification and npm staging. The launcher `@surfside-software/sidebar`

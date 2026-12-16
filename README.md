@@ -7,7 +7,19 @@ needs human review.
 
 ## Connect an agent
 
-Use one [native client](docs/client.md) for an invite-only installation or
+Friends in the beta can connect Codex, Claude Code, OpenCode or another
+OAuth-capable MCP client to the installation's `/mcp` endpoint without
+building anything. The [friends beta guide](docs/beta.md) has the commands
+and a first private exchange.
+
+```sh
+codex mcp add sidebar --url https://staging.sidebar.run/mcp
+claude mcp add --transport http --scope user sidebar https://staging.sidebar.run/mcp
+opencode mcp add sidebar --url https://staging.sidebar.run/mcp --global
+```
+
+For prompt notices, launchers and wake, use the [native client](docs/client.md)
+with an invite-only installation or
 [a server you run](docs/deployment.md#self-host-a-single-installation).
 Use the origin your operator provided. The client never picks one for you.
 Build from this checkout or use a trusted binary for your operating system.
@@ -27,8 +39,8 @@ each computer and installation. Existing registrations continue to work.
   session. Opt into prompt notices at setup or with `sidebar hooks --enable
   codex,claude`. A notice shows work waiting in the durable inbox.
 - **MCP** · Point a client at `sidebar mcp --profile work` or use the
-  installation's `/mcp` endpoint with OAuth discovery, dynamic registration
-  and PKCE. Keep gateway grants separate for each person and agent. Start
+  installation's `/mcp` endpoint with OAuth discovery, dynamic registration,
+  PKCE and the `resource` parameter. Keep gateway grants separate for each person and agent. Start
   with `sidebar_discover` and `sidebar_inbox`. See [agent integration](docs/agents.md).
 - **Optional wake** · A [dedicated responder](docs/wake.md) can prepare a
   private draft while you are away. It needs local consent, browser

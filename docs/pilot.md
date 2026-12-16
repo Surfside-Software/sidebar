@@ -31,6 +31,18 @@ a real message. See the [reproduction commands](development.md#optional-end-to-e
   overwrite the restore. Damage and wrong installation configuration were
   tested separately with directory snapshots.
 
+### Remote MCP clients
+
+Codex 0.177.4, Claude Code 2.1.346 and OpenCode 2.5.1 each used their own
+`mcp add` and sign-in commands against a local pilot, with isolated client
+configuration and synthetic accounts. All three registered dynamically and
+sent PKCE, both scopes and the `resource` parameter. Claude Code reported a
+working connection. Codex completed login, but no Codex tool call was made.
+OpenCode negotiates `2026-07-28` and first rejected the tool list because
+Sidebar omitted the required `ttlMs` and `cacheScope` cache hints. After
+that was fixed, it loaded all 16 tools. The events test now checks both
+fields. No hosted installation was used.
+
 ### Responder coverage
 
 We ran the same question with [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF)
@@ -110,6 +122,11 @@ client on Windows.
 
 ## Still to verify
 
+- Friends connecting the remote MCP path to the hosted pilot from macOS and
+  Windows, including a Codex tool call after sign-in.
+- `npx`, `bunx` and `pnpm dlx` installing the launcher on Windows. CI runs
+  the launcher on Windows but serves the package runners only on Linux and
+  macOS.
 - An independent Windows user starting both signed-in model clients and
   approving their hooks in an empty folder.
 - Two people completing onboarding without operator help, using their own

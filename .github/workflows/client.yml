@@ -42,7 +42,9 @@ jobs:
       - run: pnpm --dir cli verify
       - run: pnpm --dir cli measure
       - run: pnpm package:client
-      - if: matrix.platform == 'linux-x64'
+      - run: node scripts/test-launcher.ts
+      # Runs npx, bunx and pnpm dlx against a loopback registry. The script assumes a POSIX shell layout.
+      - if: runner.os != 'Windows'
         run: node scripts/test-package.ts
       - name: Stage the native executable and its original digest
         if: github.event_name == 'workflow_dispatch'

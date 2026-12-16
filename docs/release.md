@@ -32,6 +32,26 @@ The first npm staging of a new name creates a **public** placeholder.
   technical guides alone do not constitute legal clearance. Never attach
   private source to a public release without permission.
 
+## Friends beta
+
+The [remote MCP path](beta.md) needs no release. Before inviting friends,
+confirm the hosted pilot's `/.well-known/oauth-protected-resource/mcp`
+answers, invite each person by email and handle, and have one person
+complete the [first private exchange](beta.md#first-private-exchange).
+
+Distributing the native client to friends also needs these steps. Each one
+needs explicit authorization.
+
+1. Merge to main with green **Verify** and **Native client** checks on all
+   five platforms.
+2. Complete the licensing review under [Before distribution](#before-distribution).
+3. Run **Native client** in `assemble` mode, then `signed-draft`. Review the
+   draft's binaries, notices and manifests.
+4. Publish the GitHub release, or give friends the binaries and the
+   `SHA256SUMS` digests through a trusted channel.
+5. Optionally stage and approve the npm packages as described below. Until
+   then, the `npx` commands in the [client guide](client.md) will fail.
+
 ## Native client
 
 Run **Native client** on main. The three draft modes use the release

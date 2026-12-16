@@ -1,5 +1,10 @@
 # Sidebar client
 
+You don't need this client to use Sidebar's tools. Codex, Claude Code,
+OpenCode and other OAuth MCP clients can connect to `/mcp` directly, as the
+[friends beta guide](beta.md) describes. The client adds prompt notices,
+work launchers, the terminal viewer and the optional responder.
+
 The same executable works with a hosted or independent installation. Use a
 trusted binary for your platform. Building from this repository takes
 `mise install`, `pnpm install --frozen-lockfile`, `pnpm effect:setup` and
