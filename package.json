@@ -20,7 +20,7 @@
     "deploy:production": "node scripts/deploy.mjs production",
     "check": "vp check && tsc --noEmit && pnpm --dir cli check",
     "build:client": "pnpm --dir cli build",
-    "test:auth": "pnpm build && pnpm build:client && playwright test tests/e2e/pilot.spec.ts tests/e2e/hosted.spec.ts tests/e2e/standalone.spec.ts",
+    "test:auth": "pnpm build && pnpm build:client && playwright test tests/e2e/pilot.spec.ts tests/e2e/oauth.spec.ts tests/e2e/hosted.spec.ts tests/e2e/standalone.spec.ts",
     "cli": "pnpm --dir cli start",
     "package:client": "pnpm --dir cli licenses list --prod --json | node scripts/package-client.ts",
     "test:package": "pnpm package:client && node scripts/test-launcher.ts && node scripts/test-package.ts",

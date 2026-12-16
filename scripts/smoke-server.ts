@@ -49,7 +49,7 @@ const { local, identity } = await startRuntime({
     handler: async (request) => {
       const handle = new URL(request.url).pathname.slice(1);
 
-      if (!/^[a-z][a-z0-9-]{0,31}(\.invite)?$/.test(handle))
+      if (!/^[a-z][a-z0-9-]{0,31}(\.(invite|connection))?$/.test(handle))
         return new LocalResponse(null, { status: 400 });
       await writeFile(join(mailbox, handle), await request.text(), { mode: 0o600 });
 

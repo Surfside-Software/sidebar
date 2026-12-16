@@ -25,6 +25,9 @@ const site = (stage: HostedStage) => {
       SIDEBAR_OWNER: Config.Redacted("SIDEBAR_OWNER"),
       SIDEBAR_HANDLE: Config.String("SIDEBAR_HANDLE").pipe(Config.withDefault("owner")),
       SIDEBAR_FROM: from,
+      SIDEBAR_OAUTH_REDIRECT_HOSTS: Config.String("SIDEBAR_OAUTH_REDIRECT_HOSTS").pipe(
+        Config.withDefault(""),
+      ),
       SIDEBAR_WEBHOOK_URLS: Config.Redacted("SIDEBAR_WEBHOOK_URLS").pipe(
         Config.withDefault(Redacted.make("")),
       ),

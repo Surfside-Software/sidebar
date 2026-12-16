@@ -10,6 +10,7 @@ const Config = Schema.Struct({
   SIDEBAR_HANDLE: Name,
   SIDEBAR_ORIGIN: Schema.String,
   SIDEBAR_FROM: Schema.optionalKey(Email),
+  SIDEBAR_OAUTH_REDIRECT_HOSTS: Schema.optionalKey(Schema.String),
 });
 
 type Bindings = {
@@ -21,6 +22,7 @@ type Bindings = {
 export interface Installation {
   readonly local: boolean;
   readonly origin: string;
+  readonly oauthRedirectHosts: ReadonlySet<string>;
   readonly owner: string;
   readonly handle: string;
   readonly secret: string;
@@ -72,12 +74,19 @@ export function installation(env: Bindings, url: URL): Installation | undefined 
   return {
     local,
     origin: local ? url.origin : origin,
+    oauthRedirectHosts: new Set(
+      (env.SIDEBAR_OAUTH_REDIRECT_HOSTS ?? "")
+        .split(",")
+        .map((host) => host.trim().toLowerCase())
+        .filter(Boolean),
+    ),
     owner: env.SIDEBAR_OWNER,
     handle: env.SIDEBAR_HANDLE,
     secret: env.PILOT_SECRET,
     async send(email, content, code) {
       if (local && mailbox && Schema.is(TestEmail)(email)) {
-        const name = email.split("@")[0] + (code ? "" : ".invite");
+        const suffix = content.subject === "Invitation to Sidebar" ? ".invite" : ".connection";
+        const name = email.split("@")[0] + (code ? "" : suffix);
 
         const response = await mailbox.fetch("https://mail.invalid/" + name, {
           method: "POST",

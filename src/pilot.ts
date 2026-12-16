@@ -11,7 +11,14 @@ import { operations } from "./operations.ts";
 import { WakeAction } from "./wake.ts";
 import { httpMcp } from "./http-mcp.ts";
 import { Name, Id } from "./inbox.ts";
-import { login, codePage, settingsPage, consentPage, page } from "./account-pages.ts";
+import {
+  connectionMail,
+  login,
+  codePage,
+  settingsPage,
+  consentPage,
+  page,
+} from "./account-pages.ts";
 import { Directory, Email, TestEmail, limits, WorkspaceName, type Member } from "./directory.ts";
 import type { Installation } from "./installation.ts";
 import type { MemberRequest } from "./member-request.ts";
@@ -69,7 +76,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
   const { origin, local, secret } = config;
   const db = new Directory(env.IDENTITY);
 
-  const auth = pilotAuth(env.IDENTITY, origin, secret, (email, code) =>
+  const auth = pilotAuth(env.IDENTITY, config, (email, code) =>
     config.send(
       email,
       {
@@ -131,8 +138,10 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     return oauthProviderAuthServerMetadata(auth)(request);
 
   if (apiPaths.has(pathname)) {
-    if (pathname.endsWith("/register") && !(await db.allow("registration", local ? 300 : 60, hour)))
-      return bad(429);
+    if (pathname.endsWith("/register")) {
+      if (!(await db.allow("registration", local ? 300 : 60, hour))) return bad(429);
+      await db.expireRegistrations();
+    }
 
     return auth.handler(request);
   }
@@ -476,7 +485,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
   const callback = searchParams.get("redirect_uri");
 
   if (!clientId || !callback) return bad();
-  const consent = (error = "") => consentPage(memberships, new URL(callback).origin, error);
+  const consent = (error = "") => consentPage(memberships, new URL(callback), error);
 
   if (!post) return consent();
   const form = await request.formData();
@@ -490,6 +499,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
   if (accept) {
     if (!Schema.is(Name)(alias)) return consent("Choose a short lowercase name.");
+    await db.expireRegistrations();
     const check = await member({ kind: "check", owner: chosen.address, clientId, address });
 
     if (!check.ok)
@@ -510,6 +520,10 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
     if (!result.ok)
       return consent("Couldn’t link this agent. Restart authorization from your client.");
+
+    // The grant is committed. A mail outage must not strand the connected agent.
+    const name = await db.clientName(clientId);
+    await config.send(email, connectionMail(address, chosen.space, name, origin)).catch(() => null);
 
     return redirect(
       response.url,
