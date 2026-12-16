@@ -13,6 +13,22 @@ const Registration = Schema.Struct({
 
 export const loopback = (url: URL) => ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
 
+const samePortless = (registered: string, uri: string) => {
+  const a = URL.parse(registered);
+  const b = URL.parse(uri);
+
+  return (
+    !!a &&
+    !!b &&
+    a.protocol === "http:" &&
+    loopback(a) &&
+    a.hostname === b.hostname &&
+    a.protocol === b.protocol &&
+    a.pathname === b.pathname &&
+    a.search === b.search
+  );
+};
+
 export const scopes = ["sidebar", "offline_access"];
 
 /** Used by the local migration runner and Worker with the same D1 schema. */
@@ -42,8 +58,9 @@ export function authOptions(
     clientRegistrationDefaultResources: [origin + "/mcp"],
     clientRegistrationDefaultScopes: scopes,
     allowInsecureRedirectUri: loopback,
-    // Better Auth normally lets native clients change the loopback port.
-    validateRedirectUri: (uri, registered) => registered.includes(uri) && allowed(uri),
+    // Exact match, except a loopback redirect may change its port (RFC 8252 section 7.3).
+    validateRedirectUri: (uri, registered) =>
+      allowed(uri) && registered.some((entry) => entry === uri || samePortless(entry, uri)),
     grantTypes: ["authorization_code", "refresh_token"],
     scopes,
     allowDynamicClientRegistration: true,

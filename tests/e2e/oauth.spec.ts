@@ -88,7 +88,8 @@ test("only registered destinations receive consent and abandoned registrations e
 
     for (const url of [
       authorize(client_id, callback + "/extra"),
-      authorize(native.client_id, "http://localhost:3124/start"),
+      authorize(native.client_id, "http://localhost:3123/other"),
+      authorize(native.client_id, "http://127.0.0.2:3123/start"),
     ]) {
       await page.goto(url);
       const destination = new URL(page.url());
@@ -96,6 +97,10 @@ test("only registered destinations receive consent and abandoned registrations e
       expect(destination.pathname).toBe("/api/auth/error");
       expect(destination.searchParams.get("error")).toBe("invalid_redirect");
     }
+
+    // A native client may pick a new loopback port on each sign-in.
+    await page.goto(authorize(native.client_id, "http://localhost:3999/start"));
+    expect(new URL(page.url()).pathname).not.toBe("/api/auth/error");
 
     await page.goto(authorize(client_id, callback));
     await page.getByLabel("Email").fill("avery@sidebar.test");
