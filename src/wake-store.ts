@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { Option, Schema } from "effect";
+import { Schema } from "effect";
 import { AgentError, Operation, type Review } from "./agents.ts";
 import { limits } from "./directory.ts";
 import { exchange, forAgent, party, person, releaseClaim } from "./exchange.ts";
@@ -14,7 +14,7 @@ import {
   type WakeReview,
   type WakeReason,
 } from "./wake.ts";
-import { WakeActivityView, WakeRunView, wakeView, type WakeView } from "./view.ts";
+import { wakeView, type WakeView } from "./view.ts";
 
 const decodePolicy = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -44,19 +44,6 @@ const decodeRun = Schema.decodeUnknownSync(
 const decodeUsage = Schema.decodeUnknownSync(
   Schema.Struct({ runs: Schema.Int, active: Schema.Int, cents: Schema.Int }),
 );
-
-const decodeRecentRun = Schema.decodeUnknownSync(
-  Schema.Struct({
-    id: Id,
-    client: Address,
-    state: WakeRunView.fields.state,
-    started: Schema.NullOr(Schema.Int),
-    until: Schema.Int,
-    cents: Schema.Int,
-  }),
-);
-
-const parseActivity = Schema.decodeUnknownOption(WakeActivityView);
 
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
 const refused = () => new Response(null, { status: 403 });
@@ -189,62 +176,6 @@ export class WakeStore {
       updated,
       ...usage,
     });
-  }
-
-  liveClients(owner: string, now: number) {
-    const active = new Set<string>();
-
-    for (const row of this.sql
-      .exec("SELECT client FROM live_sessions WHERE owner=? AND until>?", owner, now)
-      .toArray()) {
-      if (Schema.is(Address)(row.client)) active.add(row.client);
-    }
-
-    return active;
-  }
-
-  recentRuns(owner: string, limit = 20): ReadonlyArray<WakeRunView> {
-    const runs: WakeRunView[] = [];
-
-    for (const row of this.sql
-      .exec(
-        "SELECT id,client,state,started,until,cents FROM wake_runs WHERE owner=? ORDER BY COALESCE(started,until) DESC LIMIT ?",
-        owner,
-        limit,
-      )
-      .toArray()) {
-      const parsed = decodeRecentRun(row);
-
-      runs.push(
-        WakeRunView.make({
-          threadId: parsed.id,
-          client: parsed.client,
-          state: parsed.state,
-          started: parsed.started,
-          until: parsed.until,
-          cents: parsed.cents,
-        }),
-      );
-    }
-
-    return runs;
-  }
-
-  recentActivity(owner: string): ReadonlyArray<WakeActivityView> {
-    const entries: WakeActivityView[] = [];
-
-    for (const row of this.sql
-      .exec(
-        "SELECT actor,action,target,time FROM audit WHERE actor LIKE ? ORDER BY time DESC, rowid DESC LIMIT 60",
-        owner + "/%",
-      )
-      .toArray()) {
-      const parsed = parseActivity(row);
-
-      if (Option.isSome(parsed)) entries.push(parsed.value);
-    }
-
-    return entries;
   }
 
   reviewed(review: typeof Review.Type, now: number) {

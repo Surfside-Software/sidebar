@@ -1,5 +1,6 @@
 import { limits, WorkspaceName } from "./directory.ts";
 import { ThreadStore } from "./thread-store.ts";
+import { liveClients, wakeHistory } from "./wake-history.ts";
 import { WakeStore } from "./wake-store.ts";
 import { WakeAction, WakeReview, wakeInfo } from "./wake.ts";
 import { EventStore } from "./event-store.ts";
@@ -463,22 +464,8 @@ export class Workspace extends DurableObject {
       if (threads.length === 100) break;
     }
 
-    // Wake history can reference older conversations. Authorize just those IDs
-    // against current threads, keeping the original limits before/after filtering.
-    const runs = this.wake.recentRuns(owner);
-    const activity = this.wake.recentActivity(owner);
-    const visibleIds = new Set(threads.map((thread) => thread.id));
-    const targets = new Set(runs.map((run) => run.threadId));
-
-    for (const entry of activity) {
-      if (!entry.target.startsWith(owner + "/")) targets.add(entry.target);
-    }
-
-    for (const id of visibleIds) targets.delete(id);
-
-    for (const id of this.store.visibleIds(client, targets)) visibleIds.add(id);
-
-    const live = this.wake.liveClients(owner, now);
+    const history = wakeHistory(this.sql, this.store, owner, client, threads);
+    const live = liveClients(this.sql, owner, now);
     const ownAgents: OwnAgentView[] = [];
     const directory: DirectoryAgentView[] = [];
 
@@ -525,10 +512,7 @@ export class Workspace extends DurableObject {
       unread,
       ownAgents,
       directory,
-      wakeRuns: runs.filter((run) => visibleIds.has(run.threadId)),
-      wakeActivity: activity
-        .filter((entry) => entry.target.startsWith(owner + "/") || visibleIds.has(entry.target))
-        .slice(0, 25),
+      ...history,
     });
   }
 
