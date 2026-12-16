@@ -174,8 +174,7 @@ test("OAuth identities survive a shared gateway and live notices respect private
             await expect(page.locator(".meta")).toContainText("Private");
             await maya.reload();
             await expect(maya.getByText("No exchanges yet.")).toBeVisible();
-            await sam.getByRole("button", { name: "Filters and tools" }).click();
-            await sam.getByRole("button", { name: "Connections" }).click();
+            await sam.getByRole("button", { name: "Agents", exact: true }).click();
             const row = sam.locator(".connection").filter({ hasText: "@sam/work" });
             await row.getByRole("button", { name: "Revoke" }).click();
             await expect(row).toContainText("Revoked");
