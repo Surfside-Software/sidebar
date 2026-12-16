@@ -3,11 +3,15 @@ import { AgentError, Operation } from "../src/agents.ts";
 import {
   currentThread,
   exchange,
+  internal,
   noticeFor,
   forAgent,
   publicThread,
+  resolveQuestion,
   reviewDraft,
+  visibleTo,
 } from "../src/exchange.ts";
+import { matchesStatus } from "../src/find.ts";
 import type { Thread } from "../src/inbox.ts";
 
 const thread: Thread = {
@@ -178,5 +182,210 @@ describe("review consent", () => {
     expect(publicThread(proposed, "@sam").claim?.draft).toEqual(proposed.claim?.draft);
     expect(publicThread(proposed, "@sam").claim?.id).toBeUndefined();
     expect(forAgent(proposed, "@sam/laptop", 4000).claim).toBeUndefined();
+  });
+});
+
+describe("private questions between one person's named agents", () => {
+  const ask = Operation.cases.Ask.make({
+    channel: "review",
+    to: "@sam/research",
+    body: "Which revision did the review use?",
+    requestId: "ask",
+  });
+
+  const asked = exchange("@sam/desk", ask, undefined, 10, "inner");
+
+  const reply = (thread: Thread, claimId: string, time: number) =>
+    exchange(
+      "@sam/research",
+      Operation.cases.Reply.make({
+        id: "inner",
+        requestId: "reply-" + time,
+        claimId,
+        body: "Revision C.",
+        source: { title: "Review log", excerpt: "Row 18: C" },
+      }),
+      thread,
+      time,
+      "answer-" + time,
+    );
+
+  const claimed = (thread: Thread, client: string, time: number) =>
+    exchange(
+      client,
+      Operation.cases.Claim.make({ id: "inner", requestId: "c" }),
+      thread,
+      time,
+      "c",
+    );
+
+  it("routes only to a distinct named agent and stays private to that person", () => {
+    if (asked instanceof AgentError) return expect.fail(asked.message);
+    expect(asked.to).toBe("@sam/research");
+    expect(internal(asked)).toBe(true);
+    expect(exchange("@sam/desk", { ...ask, to: "@sam/desk" }, undefined, 10, "x")).toMatchObject({
+      message: "Different recipient",
+    });
+    expect(exchange("@sam/desk", { ...ask, to: "@sam" }, undefined, 10, "x")).toMatchObject({
+      message: "Different recipient",
+    });
+    expect(exchange("@sam", ask, undefined, 10, "x")).toMatchObject({
+      message: "Different recipient",
+    });
+    expect(["@sam", "@sam/laptop", "@avery/desk"].map((who) => visibleTo(asked, who))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it("lets only the exact recipient claim, notifies each role once and keeps reads separate", () => {
+    if (asked instanceof AgentError) return expect.fail(asked.message);
+    expect(claimed(forAgent(asked, "@sam/laptop", 11), "@sam/laptop", 11)).toMatchObject({
+      message: "Different recipient",
+    });
+    expect(claimed(forAgent(asked, "@sam/desk", 11), "@sam/desk", 11)).toMatchObject({
+      message: "Different recipient",
+    });
+    expect(noticeFor("@sam/research", asked, 11)?.notice.kind).toBe("Question");
+    expect(noticeFor("@sam/desk", asked, 11)).toBeUndefined();
+    expect(noticeFor("@sam/laptop", asked, 11)).toBeUndefined();
+
+    const unread = Operation.cases.Inbox.make({ status: "unread" });
+    const mine = Operation.cases.Inbox.make({ status: "mine" });
+    expect(matchesStatus(asked, unread, "@sam/research", -1)).toBe(true);
+    expect(matchesStatus(asked, unread, "@sam/desk", -1)).toBe(false);
+    expect(matchesStatus(asked, unread, "@sam/laptop", -1)).toBe(false);
+    expect(matchesStatus(asked, mine, "@sam/desk", -1)).toBe(true);
+    expect(matchesStatus(asked, mine, "@sam/research", -1)).toBe(false);
+
+    const held = claimed(asked, "@sam/research", 12);
+
+    if (held instanceof AgentError || !held.claim?.id) return expect.fail("Missing claim");
+    expect(publicThread(forAgent(held, "@sam/desk", 13), "@sam/desk").claim).toEqual({
+      client: "@sam/research",
+      expires: held.claim.expires,
+    });
+    const answered = reply(held, held.claim.id, 14);
+
+    if (answered instanceof AgentError) return expect.fail(answered.message);
+    expect(answered.replies).toMatchObject([{ author: "@sam/research", body: "Revision C." }]);
+    expect(noticeFor("@sam/desk", answered, 15)?.notice.kind).toBe("Answer");
+    expect(noticeFor("@sam/research", answered, 15)).toBeUndefined();
+    expect(noticeFor("@sam/laptop", answered, 15)).toBeUndefined();
+    expect(matchesStatus(answered, unread, "@sam/desk", -1)).toBe(true);
+    expect(matchesStatus(answered, unread, "@sam/research", 1)).toBe(false);
+    expect(claimed(answered, "@sam/research", 16)).toMatchObject({ message: "Already answered" });
+
+    const read = Operation.cases.Read.make({ id: "inner" });
+    expect(exchange("@sam/research", read, answered, 16, "r")).toBe(answered);
+    expect(exchange("@sam/desk", read, answered, 16, "r")).toMatchObject({
+      events: expect.arrayContaining([expect.objectContaining({ action: "Retrieved" })]),
+    });
+  });
+
+  it("sends clarification to the answering agent and lets only the asker or person resolve", () => {
+    if (asked instanceof AgentError) return expect.fail(asked.message);
+    const held = claimed(asked, "@sam/research", 12);
+
+    if (held instanceof AgentError || !held.claim?.id) return expect.fail("Missing claim");
+    const answered = reply(held, held.claim.id, 14);
+
+    if (answered instanceof AgentError) return expect.fail(answered.message);
+    const answerId = answered.replies[0]?.id ?? "";
+
+    const clarify = Operation.cases.Resolve.make({
+      id: "inner",
+      requestId: "clarify",
+      action: "clarify",
+      answerId,
+      question: "Which row?",
+    });
+
+    const accept = { id: "inner", action: "accept" as const, answerId };
+    expect(resolveQuestion("@sam/research", accept, answered, 15)).toMatchObject({
+      message: "Access denied",
+    });
+    expect(resolveQuestion("@sam/laptop", accept, answered, 15)).toMatchObject({
+      message: "Access denied",
+    });
+    expect(resolveQuestion("@sam", accept, answered, 15)).toMatchObject({
+      accepted: { id: answerId, by: "@sam" },
+    });
+
+    const retrieved = exchange(
+      "@sam/desk",
+      Operation.cases.Read.make({ id: "inner" }),
+      answered,
+      15,
+      "r",
+    );
+
+    if (retrieved instanceof AgentError) return expect.fail(retrieved.message);
+    const asking = exchange("@sam/desk", clarify, retrieved, 15, "unused");
+
+    if (asking instanceof AgentError) return expect.fail(asking.message);
+    expect(asking.clarification?.to).toBe("@sam/research");
+    expect(noticeFor("@sam/research", asking, 16)?.notice.kind).toBe("Clarification");
+    expect(noticeFor("@sam/desk", asking, 16)).toBeUndefined();
+    expect(noticeFor("@sam/laptop", asking, 16)).toBeUndefined();
+
+    const again = claimed(asking, "@sam/research", 17);
+
+    if (again instanceof AgentError || !again.claim?.id) return expect.fail("Missing claim");
+    const clarified = reply(again, again.claim.id, 18);
+
+    if (clarified instanceof AgentError) return expect.fail(clarified.message);
+    expect(clarified.clarification).toBeUndefined();
+    expect(noticeFor("@sam/desk", clarified, 19)?.notice.kind).toBe("Answer");
+  });
+
+  it("holds a draft for the person to approve", () => {
+    if (asked instanceof AgentError) return expect.fail(asked.message);
+    const held = claimed(asked, "@sam/research", 12);
+
+    if (held instanceof AgentError || !held.claim?.id) return expect.fail("Missing claim");
+
+    const drafted = exchange(
+      "@sam/research",
+      Operation.cases.Draft.make({
+        id: "inner",
+        requestId: "draft",
+        claimId: held.claim.id,
+        body: "Revision C.",
+      }),
+      held,
+      13,
+      "draft",
+    );
+
+    if (drafted instanceof AgentError) return expect.fail(drafted.message);
+    const review = { id: "inner", decision: "approve" as const, draftId: "draft" };
+    expect(reviewDraft("@avery", drafted, review, 14)).toBeInstanceOf(AgentError);
+    expect(reviewDraft("@sam", drafted, review, 14)).toMatchObject({
+      replies: [{ author: "@sam/research", approvedBy: "@sam", unverified: true }],
+    });
+  });
+
+  it("keeps person-wide roles for questions between different people", () => {
+    const direct: Thread = {
+      ...thread,
+      to: "@sam",
+      question: { ...thread.question, author: "@avery/desk" },
+    };
+
+    expect(internal(direct)).toBe(false);
+    const held = claimed(direct, "@sam/desk", 1);
+
+    if (held instanceof AgentError) return expect.fail(held.message);
+    expect(claimed(forAgent(held, "@sam/laptop", 2), "@sam/laptop", 2)).toMatchObject({
+      message: "Already claimed",
+    });
+    expect(claimed(forAgent(held, "@maya/desk", 2), "@maya/desk", 2)).toMatchObject({
+      message: "Different recipient",
+    });
+    expect(exchange("@sam/desk", { ...ask, to: "@sam" }, undefined, 1, "x")).toBeInstanceOf(
+      AgentError,
+    );
   });
 });

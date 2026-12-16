@@ -1,6 +1,7 @@
-import { Effect, Schema } from "effect";
+import { Clock, Effect, Schema } from "effect";
 import { Snapshot, type InspectorAction } from "./agents.ts";
-import { type Change, Thread, Name, Id } from "./inbox.ts";
+import { type Change, Thread, Name, Id, Person } from "./inbox.ts";
+import { DirectoryAgentView } from "./view.ts";
 
 class InboxUnavailable extends Schema.TaggedError<
   InboxUnavailable,
@@ -44,6 +45,25 @@ const request = (options: RequestInit, path = "/api/inbox") =>
     });
   });
 
+/**
+ * The roster fields are optional so the inspector still works against servers
+ * that only send the signed-in person's own state.
+ */
+const ServerSnapshot = Schema.Struct({
+  ...Snapshot.fields,
+  people: Schema.optionalKey(Schema.Array(Person)),
+  directory: Schema.optionalKey(Schema.Array(DirectoryAgentView)),
+});
+
+/** What the inspector receives: the server's response, this tab's origin and when it was read. */
+export const BrowserSnapshot = Schema.Struct({
+  ...ServerSnapshot.fields,
+  origin: Schema.String,
+  fetchedAt: Schema.Finite,
+});
+
+export type BrowserSnapshot = typeof BrowserSnapshot.Type;
+
 /** Keep every mutation bound to the workspace selected in this tab. */
 export const workspace = (access?: typeof InspectorAction.Type) =>
   Effect.suspend(() => {
@@ -65,12 +85,16 @@ export const workspace = (access?: typeof InspectorAction.Type) =>
         : {},
       path,
     ).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Snapshot))),
-      Effect.map((snapshot) => {
-        if (params.has("feedback")) return { ...snapshot, openFeedback: true };
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSnapshot))),
+      Effect.flatMap((response) =>
+        Effect.map(Clock.currentTimeMillis, (fetchedAt): BrowserSnapshot => {
+          const snapshot = { ...response, origin: globalThis.location?.origin ?? "", fetchedAt };
 
-        return Schema.is(Id)(thread) ? { ...snapshot, selectedId: thread } : snapshot;
-      }),
+          if (params.has("feedback")) return { ...snapshot, openFeedback: true };
+
+          return Schema.is(Id)(thread) ? { ...snapshot, selectedId: thread } : snapshot;
+        }),
+      ),
     );
   });
 

@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { Schema } from "effect";
-import { person } from "./exchange.ts";
+import { party, person } from "./exchange.ts";
 import { Address, Id, type Thread } from "./inbox.ts";
 import { questionEvent, type EventOperation, type EventPage } from "./events.ts";
 
@@ -30,7 +30,7 @@ export class EventStore {
     if (
       thread.update ||
       !Schema.is(Address)(thread.to) ||
-      person(thread.to) === person(thread.question.author)
+      party(thread, thread.to) === party(thread, thread.question.author)
     )
       return;
     this.sql.exec(

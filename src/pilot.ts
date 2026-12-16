@@ -4,6 +4,7 @@ import {
 } from "@better-auth/oauth-provider";
 import { Option, Schema } from "effect";
 import type { WebsiteEnv } from "../alchemy.run.ts";
+import { a2aCard, a2aRoute, a2aRpc } from "./a2a.ts";
 import { Operation, InspectorAction } from "./agents.ts";
 import { pilotAuth, scopes } from "./auth.ts";
 import { operations } from "./operations.ts";
@@ -110,6 +111,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
   const issuer = origin + "/api/auth";
   const resource = origin + "/mcp";
+  const a2a = a2aRoute(pathname);
 
   if (
     pathname === "/.well-known/oauth-protected-resource/mcp" ||
@@ -136,6 +138,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
   }
 
   if (
+    a2a ||
     pathname === "/mcp" ||
     pathname === "/pilot/notices" ||
     pathname === "/api/v1/operations" ||
@@ -160,8 +163,23 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     if (!membership) return bad(403);
     const member = await access(membership);
 
-    const run = (operation: Operation) =>
-      member({ kind: "agent", owner: membership.address, clientId: grant.clientId, operation });
+    const run = (operation: Operation) => {
+      const input = {
+        kind: "agent",
+        owner: membership.address,
+        clientId: grant.clientId,
+        operation,
+      } as const;
+
+      return a2a && Operation.guards.Read(operation)
+        ? member({ ...input, taskRecipient: a2a.address })
+        : member(input);
+    };
+
+    if (a2a)
+      return a2a.card
+        ? a2aCard(request, run, origin, a2a.address)
+        : a2aRpc(request, run, a2a.address);
 
     if (pathname === "/api/v1/view") {
       if (request.method !== "GET") return bad(405);

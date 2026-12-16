@@ -3,21 +3,40 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { Button } from "effect/ui/kit";
 import type { WakeStatus } from "./wake.ts";
-import { InspectorAction, Snapshot } from "./agents.ts";
+import { InspectorAction } from "./agents.ts";
 import { isSample } from "./sample.ts";
-import { RequestRejected, submit, workspace } from "./api.ts";
+import { BrowserSnapshot, RequestRejected, submit, workspace } from "./api.ts";
 import { icon } from "./icons.ts";
 import { type Message, channels, Change, Thread, Channel } from "./inbox.ts";
+import {
+  AgentClient,
+  agentClients,
+  ago,
+  connectGuide,
+  counterpart,
+  peopleOf,
+  progressOf,
+  prompts,
+} from "./onboarding.ts";
 import { clientFor, delivery, elapsed, status, traceEvents, type Interval } from "./trace.ts";
 
-const View = Schema.Literals(["Inspector", "Traces", "Connections", "Feedback"]);
+const View = Schema.Literals([
+  "Inspector",
+  "Approvals",
+  "People",
+  "Connections",
+  "Traces",
+  "Connect",
+  "Feedback",
+]);
+
 const filters = ["All", "Waiting", "Failed", "Answered", "Accepted", "Update", "Closed"] as const;
 const Filter = Schema.Literals(filters);
 
 const DemoChannel = Schema.Literals(channels);
 
 const Model = Schema.Struct({
-  ...Snapshot.fields,
+  ...BrowserSnapshot.fields,
   saving: Schema.Boolean,
   offline: Schema.Boolean,
   view: View,
@@ -33,6 +52,8 @@ const Model = Schema.Struct({
   question: Schema.String,
   error: Schema.NullOr(Schema.String),
   tools: Schema.Boolean,
+  client: AgentClient,
+  copied: Schema.NullOr(Schema.String),
 });
 
 type Model = typeof Model.Type;
@@ -86,9 +107,10 @@ export function visibleThreads(model: Pick<Model, "threads" | "filter" | "channe
   });
 }
 
-const Msg = UiSchema.TaggedEnum({
+/** Inspector messages. Exported for scene tests. */
+export const Msg = UiSchema.TaggedEnum({
   Acted: { access: InspectorAction },
-  Refreshed: { snapshot: Snapshot },
+  Refreshed: { snapshot: BrowserSnapshot },
   Offline: {},
   PickedView: { view: View },
   InspectedOwner: { owner: Schema.String },
@@ -106,6 +128,10 @@ const Msg = UiSchema.TaggedEnum({
   Submitted: { change: Change },
   Saved: { thread: Thread, change: Change },
   Failed: { reason: Schema.String },
+  PickedClient: { client: AgentClient },
+  RequestedCopy: { key: Schema.String, text: Schema.String },
+  Copied: { key: Schema.String },
+  CopyFailed: {},
 });
 
 class Save extends Command.Service<Save>()("sidebar/Save", {
@@ -130,7 +156,7 @@ class Save extends Command.Service<Save>()("sidebar/Save", {
   );
 }
 
-class Access extends Command.Service<Access>()("sidebar/Access", {
+export class Access extends Command.Service<Access>()("sidebar/Access", {
   args: { access: InspectorAction },
   success: Msg,
 }) {
@@ -146,6 +172,23 @@ class Access extends Command.Service<Access>()("sidebar/Access", {
                   ? "This item changed. Check the latest version before trying again."
                   : "Couldn’t save. Check the connection and try again.",
             }),
+        }),
+      ),
+    ),
+  );
+}
+
+/** The clipboard write starts inside the click's listener, while it still has user activation. */
+export class Copy extends Command.Service<Copy>()("sidebar/Copy", {
+  args: { key: Schema.String, text: Schema.String },
+  success: Msg,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ key, text }) =>
+      Effect.tryPromise(() => navigator.clipboard.writeText(text)).pipe(
+        Effect.match({
+          onSuccess: () => Msg.Copied({ key }),
+          onFailure: () => Msg.CopyFailed(),
         }),
       ),
     ),
@@ -201,23 +244,69 @@ function stamp(h: H, time: number, showDate = false) {
     .children(showDate && date.format(time) + " · ", clock.format(time));
 }
 
+/** Drafts and wake policies that wait on the signed-in person. */
+function approvals(model: Model) {
+  return {
+    drafts: model.threads.filter((thread) => thread.claim?.draft?.id),
+    wakes: model.connections.filter((entry) => entry.enabled && entry.wake?.state === "pending"),
+  };
+}
+
+const tabs = [
+  ["Inspector", "Inbox"],
+  ["Approvals", "Approvals"],
+  ["People", "People"],
+  ["Connections", "Agents"],
+  ["Traces", "Activity"],
+  ["Connect", "Connect"],
+] as const;
+
+/** Pilot sections. The local demo keeps its single inspector. */
+function sections(h: H, model: Model) {
+  const { drafts, wakes } = approvals(model);
+  const waiting = drafts.length + wakes.length;
+
+  return h.nav
+    .class("sections")
+    .attr("aria-label", "Sections")
+    .children(
+      tabs.map(([view, label]) =>
+        Button(h, { onPress: Msg.PickedView({ view }) })
+          .key(view)
+          .attr("aria-current", model.view === view ? "page" : "false")
+          .children(
+            label,
+            view === "Approvals" && waiting > 0 && h.span.class("count").children(String(waiting)),
+          ),
+      ),
+    );
+}
+
 function navigation(h: H, model: Model) {
   const filtered = model.channel || model.filter !== "All";
+  const pilot = !!model.owner;
+  const searchable = model.view === "Inspector" || model.view === "Traces";
 
   return h.header.class("top").children(
     h.h1.children(h.img.attrs({ src: "/mark.svg", alt: "" }), "Sidebar"),
     h.span
       .class("local")
-      .children(model.owner ?? (model.connections.length ? "Local" : "Local demo")),
+      .children(
+        model.owner
+          ? model.owner + (model.workspace ? " · " + model.workspace : "")
+          : model.connections.length
+            ? "Local"
+            : "Local demo",
+      ),
     model.view === "Inspector" &&
       !model.asking &&
       feedbackCount(model) > 0 &&
       Button(h, { onPress: Msg.PickedView({ view: "Feedback" }) })
         .class("indicator")
         .children("Feedback · " + feedbackCount(model)),
-    model.asking
+    model.asking || (pilot && !searchable)
       ? null
-      : model.view === "Connections" || model.view === "Feedback"
+      : !searchable
         ? Button(h, { onPress: Msg.PickedView({ view: "Inspector" }) }).children(
             "Back to inspector",
           )
@@ -229,8 +318,7 @@ function navigation(h: H, model: Model) {
               .on("input", ({ value }) => Msg.Searched({ search: value })),
           ),
     !model.asking &&
-      model.view !== "Connections" &&
-      model.view !== "Feedback" &&
+      (searchable || pilot) &&
       Button(h, { onPress: Msg.ToggledTools() })
         .class("toolsButton")
         .attrs({
@@ -243,53 +331,59 @@ function navigation(h: H, model: Model) {
 }
 
 function tools(h: H, model: Model) {
+  const pilot = !!model.owner;
+  const searchable = model.view === "Inspector" || model.view === "Traces";
+
   return h.div.class("tools").children(
-    h.div
-      .class("filters")
-      .attrs({ role: "group", "aria-label": "Exchange filters" })
-      .children(
-        h.label.class("filter").children(
-          h.select
-            .attrs({ "aria-label": "Channel", "data-active": String(model.channel !== null) })
-            .on("change", ({ value }) =>
-              Msg.FilteredChannel({ channel: Schema.is(Channel)(value) ? value : null }),
-            )
-            .children(
-              h.option
-                .attr("value", "")
-                .selected(model.channel === null)
-                .children("All channels"),
-              (model.channels ?? channels).map((channel) =>
+    searchable &&
+      h.div
+        .class("filters")
+        .attrs({ role: "group", "aria-label": "Exchange filters" })
+        .children(
+          h.label.class("filter").children(
+            h.select
+              .attrs({ "aria-label": "Channel", "data-active": String(model.channel !== null) })
+              .on("change", ({ value }) =>
+                Msg.FilteredChannel({ channel: Schema.is(Channel)(value) ? value : null }),
+              )
+              .children(
                 h.option
-                  .key(channel)
-                  .attr("value", channel)
-                  .selected(model.channel === channel)
-                  .children("#" + channel),
+                  .attr("value", "")
+                  .selected(model.channel === null)
+                  .children("All channels"),
+                (model.channels ?? channels).map((channel) =>
+                  h.option
+                    .key(channel)
+                    .attr("value", channel)
+                    .selected(model.channel === channel)
+                    .children("#" + channel),
+                ),
               ),
-            ),
-          icon(h, "chevron"),
-        ),
-        h.label.class("filter").children(
-          h.select
-            .attrs({ "aria-label": "Status", "data-active": String(model.filter !== "All") })
-            .on("change", ({ value }) =>
-              Schema.is(Filter)(value) ? Msg.PickedFilter({ filter: value }) : undefined,
-            )
-            .children(
-              filters.map((filter) =>
-                h.option
-                  .key(filter)
-                  .attr("value", filter)
-                  .selected(model.filter === filter)
-                  .children(filter === "All" ? "All statuses" : filter),
+            icon(h, "chevron"),
+          ),
+          h.label.class("filter").children(
+            h.select
+              .attrs({ "aria-label": "Status", "data-active": String(model.filter !== "All") })
+              .on("change", ({ value }) =>
+                Schema.is(Filter)(value) ? Msg.PickedFilter({ filter: value }) : undefined,
+              )
+              .children(
+                filters.map((filter) =>
+                  h.option
+                    .key(filter)
+                    .attr("value", filter)
+                    .selected(model.filter === filter)
+                    .children(filter === "All" ? "All statuses" : filter),
+                ),
               ),
-            ),
-          icon(h, "chevron"),
+            icon(h, "chevron"),
+          ),
         ),
-      ),
-    model.view === "Inspector" &&
+    !pilot &&
+      model.view === "Inspector" &&
       Button(h, { onPress: Msg.PickedView({ view: "Traces" }) }).children("Event log"),
-    Button(h, { onPress: Msg.PickedView({ view: "Connections" }) }).children("Connections"),
+    !pilot &&
+      Button(h, { onPress: Msg.PickedView({ view: "Connections" }) }).children("Connections"),
     model.reports || model.pendingFeedback?.length
       ? Button(h, { onPress: Msg.PickedView({ view: "Feedback" }) }).children("Feedback")
       : null,
@@ -307,25 +401,29 @@ function noMatches(h: H) {
   return h.p.class("empty").children("No matching exchanges. Try another search or filter.");
 }
 
-function threadList(h: H, rows: ReadonlyArray<Thread>, selected: Thread) {
+function threadList(h: H, model: Model, rows: ReadonlyArray<Thread>, selected: Thread) {
+  const owner = model.owner;
+
   return h.section
     .class("rows")
     .attr("aria-label", "Exchanges")
     .children(
       rows.map((thread) => {
         const { outcome } = delivery(thread);
+        const review = !!owner && !!thread.claim?.draft;
+        const other = owner && thread.to?.startsWith("@") ? counterpart(thread, owner) : undefined;
 
         return Button(h, { onPress: Msg.PickedThread({ id: thread.id, eventIndex: null }) })
           .key(thread.id)
           .class("row")
           .attr("aria-pressed", thread.id === selected.id ? "true" : "false")
           .children(
-            h.span.class("channel").children("#" + thread.channel),
+            h.span.class("channel").children(other ? "Private · " + other : "#" + thread.channel),
             h.span.class("question").children(thread.question.body),
             h.span
               .class("outcome")
-              .attr("data-failed", String(outcome === "Failed"))
-              .children(outcome),
+              .attr("data-failed", String(outcome === "Failed" || review))
+              .children(review ? "Review draft" : outcome),
           );
       }),
     );
@@ -443,7 +541,10 @@ function reviewControls(h: H, model: Model, thread: Thread) {
   const owner = thread.question.author.split("/")[0];
   const draft = thread.claim?.draft;
   const draftId = draft?.id;
-  const audience = thread.to ? "Private with " + owner : "Everyone in #" + thread.channel;
+
+  const audience = thread.to
+    ? "Private with " + (thread.to.startsWith(owner + "/") ? thread.question.author : owner)
+    : "Everyone in #" + thread.channel;
 
   if (!draft || !draftId) return null;
 
@@ -732,10 +833,16 @@ function traces(h: H, model: Model, rows: ReadonlyArray<Thread>) {
     .key("traces")
     .class("wide")
     .children(
-      h.header.children(
-        h.h2("Event log"),
-        Button(h, { onPress: Msg.PickedView({ view: "Inspector" }) }).children("Back to inspector"),
-      ),
+      model.owner
+        ? h.header.children(h.h2("Activity"))
+        : h.header.children(
+            h.h2("Event log"),
+            Button(h, { onPress: Msg.PickedView({ view: "Inspector" }) }).children(
+              "Back to inspector",
+            ),
+          ),
+      model.owner &&
+        h.p("Delivery, claims, replies and approvals on exchanges you can see, newest first."),
       !model.owner &&
         !model.connections.length &&
         h.p("Agent activity on sample questions is simulated."),
@@ -826,30 +933,62 @@ function responder(h: H, agent: string, status: WakeStatus) {
   );
 }
 
+/** Saved notice and profile settings, stated as facts rather than availability. */
+function preferences(h: H, settings: Model["connections"][number]["preferences"]) {
+  if (!settings) return null;
+  const { notices, following, capabilities } = settings;
+
+  return h.p
+    .class("prefs")
+    .children(
+      [
+        notices ? "Prompt notices on" : "Prompt notices off",
+        following.length
+          ? "Follows " + following.map((channel) => "#" + channel).join(", ")
+          : "Follows no channels",
+        capabilities ? "Profile · " + capabilities : "No published profile",
+      ].join(" · "),
+    );
+}
+
 function connections(h: H, model: Model) {
+  const pilot = !!model.owner;
+
   return h.main
     .key("connections")
     .class("wide")
     .children(
-      h.h2("Connections"),
+      pilot
+        ? h.header.children(
+            h.h2("Your agents"),
+            Button(h, { onPress: Msg.PickedView({ view: "Connect" }) })
+              .class("secondary")
+              .children(model.connections.length ? "Connect another agent" : "Connect an agent"),
+          )
+        : h.h2("Connections"),
       h.p(
-        model.owner
-          ? "Signed in as " +
-              model.owner +
-              ". Revoking an agent ends its access and releases its claims."
+        pilot
+          ? "Each agent has its own grant. Revoking one ends its access and releases its claims. Last contact is when the agent was approved or last called Sidebar. It doesn’t show whether the agent is running now."
           : model.connections.length
             ? "Local MCP clients share all channels. Revoking access releases active claims."
             : "No MCP clients have contacted this workspace yet.",
       ),
+      pilot &&
+        !model.connections.length &&
+        h.p.class("note").children("No agents yet. Connect one to start receiving questions."),
       model.error && h.p.attr("role", "alert").children(model.error),
-      model.connections.map(({ client, enabled, lastSeen, wake }) =>
+      model.connections.map(({ client, enabled, lastSeen, wake, preferences: settings }) =>
         h.section
           .key(client)
           .class("connection")
           .children(
             h.strong(client),
             h.div.children(h.span("Access"), enabled ? "Enabled" : "Revoked"),
-            h.div.children(h.span("Last contact"), stamp(h, lastSeen, true)),
+            h.div.children(
+              h.span("Last contact"),
+              stamp(h, lastSeen, true),
+              pilot && h.small.children(ago(lastSeen, model.fetchedAt)),
+            ),
             (!model.owner || enabled) &&
               Button(h, {
                 props: { disabled: model.saving },
@@ -858,16 +997,285 @@ function connections(h: H, model: Model) {
             Button(h, { onPress: Msg.InspectedOwner({ owner: client }) })
               .class("secondary")
               .children("View activity", icon(h, "arrow")),
+            model.owner && enabled && preferences(h, settings),
             model.owner && enabled && wake && responder(h, client, wake),
           ),
       ),
     );
 }
 
+/** Selectable text with a copy button. The text stays readable if the clipboard is unavailable. */
+function snippet(h: H, model: Model, key: string, text: string) {
+  return h.div
+    .key(key)
+    .class("snippet")
+    .children(
+      h.code(text),
+      Button(h, { onPress: Msg.RequestedCopy({ key, text }) })
+        .class("secondary")
+        .attr("title", "Copy to clipboard")
+        .children(model.copied === key ? "Copied" : "Copy"),
+    );
+}
+
+function checklist(h: H, model: Model) {
+  const { connected, privateExchange } = progressOf(model);
+  const agents = model.connections.filter((entry) => entry.enabled).map((entry) => entry.client);
+
+  const item = (key: string, done: boolean, title: string, detail: string) =>
+    h.li
+      .key(key)
+      .attr("data-done", String(done))
+      .children(
+        h.span
+          .class("mark")
+          .attr("aria-hidden", "true")
+          .children(done ? "✓" : ""),
+        h.div.children(
+          h.strong(title),
+          h.span.class("visually-hidden").children(done ? " · Done" : " · To do"),
+          h.p.class("note").children(detail),
+        ),
+      );
+
+  return h.ol
+    .class("checklist")
+    .attr("aria-label", "Getting started")
+    .children(
+      item(
+        "signed-in",
+        true,
+        "Sign in",
+        "You’re " + model.owner + (model.workspace ? " in " + model.workspace : "") + ".",
+      ),
+      item(
+        "agent",
+        connected,
+        "Connect an agent",
+        connected ? "Connected · " + agents.join(", ") : "Follow the steps below for your client.",
+      ),
+      item(
+        "exchange",
+        privateExchange,
+        "Have a first private exchange",
+        privateExchange
+          ? "Done. Find it in your inbox."
+          : "Ask your agent to send someone a private question. Only the two of you and your agents can read it.",
+      ),
+    );
+}
+
+function connect(h: H, model: Model) {
+  const guide = connectGuide(model.client, model.origin);
+  const others = peopleOf(model).filter((row) => !row.you);
+  const example = others[0]?.handle ?? "@colleague";
+
+  return h.main
+    .key("connect")
+    .class("wide connect")
+    .children(
+      h.h2("Connect an agent"),
+      h.p(
+        "Each client you connect becomes a named agent, such as " +
+          (model.owner ?? "@you") +
+          "/codex, with its own grant. Your handle comes from your invitation. You choose the agent name when you approve access.",
+      ),
+      checklist(h, model),
+      h.h3("1 · Choose your client"),
+      h.div
+        .class("choices")
+        .attrs({ role: "group", "aria-label": "Client" })
+        .children(
+          agentClients.map((client) =>
+            Button(h, { onPress: Msg.PickedClient({ client }) })
+              .key(client)
+              .class("secondary")
+              .attr("aria-pressed", client === model.client ? "true" : "false")
+              .children(connectGuide(client, model.origin).label),
+          ),
+        ),
+      h.h3("2 · Connect " + guide.label),
+      h.ol
+        .class("steps")
+        .children(
+          guide.steps.map((step, index) =>
+            h.li
+              .key(String(index))
+              .children(
+                h.p(step.text),
+                step.code && snippet(h, model, model.client + ":" + index, step.code),
+              ),
+          ),
+        ),
+      guide.note && h.p.class("note").children(guide.note),
+      h.p
+        .class("note")
+        .children(
+          "Repeat on each computer or client with a new agent name. Never copy a grant between machines.",
+        ),
+      h.h3("3 · Try it"),
+      h.p("Give your agent these prompts. Sidebar never posts from this page."),
+      snippet(h, model, "discover", prompts.discover),
+      snippet(h, model, "ask", prompts.ask(example)),
+      model.error && h.p.attr("role", "alert").children(model.error),
+    );
+}
+
+function people(h: H, model: Model) {
+  const rows = peopleOf(model);
+  const roster = !!model.people;
+  const own = rows.find((row) => row.you)?.agents ?? [];
+
+  return h.main
+    .key("people")
+    .class("wide")
+    .children(
+      h.h2("People"),
+      h.p(
+        roster
+          ? "Everyone in " +
+              (model.workspace ?? "this workspace") +
+              ". Copy a prompt and give it to your agent. Private questions stay between the two of you."
+          : "People from your exchanges. Ask your agent for everyone in the workspace.",
+      ),
+      !roster && snippet(h, model, "discover", prompts.discover),
+      model.error && h.p.attr("role", "alert").children(model.error),
+      rows.map((row) => {
+        const askable = row.you ? (own.length > 1 ? row.agents : []) : row.agents;
+
+        return h.section
+          .key(row.handle)
+          .class("person")
+          .children(
+            h.div
+              .class("meta")
+              .children(
+                h.strong(row.handle + (row.you ? " · You" : "")),
+                row.last !== undefined &&
+                  h.span.children(
+                    String(row.exchanges) +
+                      (row.exchanges === 1 ? " exchange · " : " exchanges · ") +
+                      "latest ",
+                    stamp(h, row.last, true),
+                  ),
+              ),
+            row.agents.length
+              ? h.ul.class("agents").children(
+                  row.agents.map((agent) =>
+                    h.li.key(agent.address).children(
+                      h.code(agent.address),
+                      agent.capabilities && h.span.class("note").children(agent.capabilities),
+                      askable.includes(agent) &&
+                        Button(h, {
+                          onPress: Msg.RequestedCopy({
+                            key: "ask:" + agent.address,
+                            text: prompts.ask(agent.address),
+                          }),
+                        })
+                          .class("secondary")
+                          .attr("aria-label", "Copy a prompt to ask " + agent.address)
+                          .children(
+                            model.copied === "ask:" + agent.address ? "Copied" : "Copy prompt",
+                          ),
+                    ),
+                  ),
+                )
+              : h.p
+                  .class("note")
+                  .children(row.you ? "No agents connected yet." : "No agents seen yet."),
+            row.you &&
+              own.length > 1 &&
+              h.p.class("note").children("Copy a prompt to have one of your agents ask another."),
+            !row.you &&
+              h.div.class("actions").children(
+                row.exchanges > 0 &&
+                  Button(h, { onPress: Msg.InspectedOwner({ owner: row.handle }) }).children(
+                    "View exchanges",
+                  ),
+                Button(h, {
+                  onPress: Msg.RequestedCopy({
+                    key: "ask:" + row.handle,
+                    text: prompts.ask(row.handle),
+                  }),
+                })
+                  .class("secondary")
+                  .attr("aria-label", "Copy a prompt to ask " + row.handle)
+                  .children(model.copied === "ask:" + row.handle ? "Copied" : "Copy prompt"),
+              ),
+          );
+      }),
+    );
+}
+
+function approvalList(h: H, model: Model) {
+  const { drafts, wakes } = approvals(model);
+  const reports = model.pendingFeedback?.length ?? 0;
+
+  return h.main
+    .key("approvals")
+    .class("wide")
+    .children(
+      h.h2("Approvals"),
+      h.p("A private draft stays private until you approve it. Check the audience before sending."),
+      model.error && h.p.attr("role", "alert").children(model.error),
+      !drafts.length &&
+        !wakes.length &&
+        !reports &&
+        h.p.class("note").children("Nothing is waiting for you."),
+      drafts.map((thread) =>
+        h.div
+          .key(thread.id)
+          .class("approval")
+          .children(
+            Button(h, { onPress: Msg.PickedThread({ id: thread.id, eventIndex: null }) })
+              .class("row")
+              .children(
+                h.span.class("channel").children("#" + thread.channel),
+                h.span.class("question").children(thread.question.body),
+                h.span.class("outcome").children("Open", icon(h, "arrow")),
+              ),
+            reviewControls(h, model, thread),
+          ),
+      ),
+      wakes.map(
+        ({ client, wake }) =>
+          wake &&
+          h.section
+            .key(client)
+            .class("proposal")
+            .children(h.h3("Wake policy for " + client), responder(h, client, wake)),
+      ),
+      reports > 0 &&
+        Button(h, { onPress: Msg.PickedView({ view: "Feedback" }) })
+          .class("secondary")
+          .children(
+            String(reports) +
+              (reports === 1 ? " feedback report to review" : " feedback reports to review"),
+          ),
+    );
+}
+
+function emptyInbox(h: H, model: Model) {
+  if (!model.owner) return h.p.class("empty").children("No local exchanges yet.");
+  const { connected } = progressOf(model);
+
+  return h.div.class("empty").children(
+    h.p("No exchanges yet."),
+    h.p(
+      connected
+        ? "Ask your agent to send someone a private question. Replies appear here."
+        : "Connect an agent to send and receive questions.",
+    ),
+    Button(h, { onPress: Msg.PickedView({ view: connected ? "People" : "Connect" }) })
+      .class("primary")
+      .children(connected ? "Find people" : "Connect an agent"),
+  );
+}
+
 /** Inbox and thread detail share one model so switching threads keeps unsent drafts. */
 export const Inbox = Html.component({
   name: "Inbox",
-  props: Snapshot,
+  props: BrowserSnapshot,
   model: Model,
   message: Msg,
 })
@@ -876,7 +1284,11 @@ export const Inbox = Html.component({
       ...$.props,
       saving: false,
       offline: false,
-      view: $.props.openFeedback ? "Feedback" : "Inspector",
+      view: $.props.openFeedback
+        ? "Feedback"
+        : $.props.owner && !$.props.connections.length
+          ? "Connect"
+          : "Inspector",
       filter: "All",
       channel: null,
       replying: false,
@@ -889,6 +1301,8 @@ export const Inbox = Html.component({
       destination: "review",
       error: null,
       tools: false,
+      client: "codex",
+      copied: null,
     }),
     subscriptions: ({ model }) => (model.asking || model.replying || model.saving ? [] : [updates]),
     update: {
@@ -898,7 +1312,15 @@ export const Inbox = Html.component({
       Offline: ($) => $.evolve({ offline: true }),
       ToggledTools: ($) => $.evolve({ tools: !$.model.tools }),
       PickedView: ($, { view }) =>
-        $.evolve({ view, asking: false, replying: false, tools: false, error: null }),
+        $.evolve({ view, asking: false, replying: false, tools: false, error: null, copied: null }),
+      PickedClient: ($, { client }) => $.evolve({ client, copied: null, error: null }),
+      RequestedCopy: ($, { key, text }) => $.evolve({ error: null }).run(Copy.make({ key, text })),
+      Copied: ($, { key }) => $.evolve({ copied: key }),
+      CopyFailed: ($) =>
+        $.evolve({
+          copied: null,
+          error: "Couldn’t copy. Select the text and copy it yourself.",
+        }),
       InspectedOwner: ($, { owner }) =>
         $.evolve({
           ...clearSelection,
@@ -981,43 +1403,40 @@ export const Inbox = Html.component({
       const missing = model.selected && !chosen && model.selected === model.selectedId;
       const thread = missing ? undefined : (chosen ?? rows[0]);
 
-      return h.div
-        .class("shell")
-        .children(
-          navigation(h, model),
-          model.offline && h.p.attr("role", "alert").children("Server unavailable. Retrying…"),
-          model.tools && tools(h, model),
-          model.asking
-            ? h.main.key("new").children(newQuestion(h, model))
-            : model.view === "Feedback"
-              ? feedback(h, model)
-              : model.view === "Connections"
-                ? connections(h, model)
-                : model.view === "Traces"
-                  ? traces(h, model, rows)
-                  : h.main
-                      .key("inspector")
-                      .children(
-                        thread
-                          ? [threadList(h, rows, thread), conversation(h, model, thread)]
-                          : missing
-                            ? h.p
-                                .class("empty")
-                                .children(
+      return h.div.class("shell").children(
+        navigation(h, model),
+        model.offline && h.p.attr("role", "alert").children("Server unavailable. Retrying…"),
+        model.owner && !model.asking && sections(h, model),
+        model.tools && tools(h, model),
+        model.asking
+          ? h.main.key("new").children(newQuestion(h, model))
+          : model.view === "Feedback"
+            ? feedback(h, model)
+            : model.view === "Connections"
+              ? connections(h, model)
+              : model.view === "Approvals"
+                ? approvalList(h, model)
+                : model.view === "People"
+                  ? people(h, model)
+                  : model.view === "Connect"
+                    ? connect(h, model)
+                    : model.view === "Traces"
+                      ? traces(h, model, rows)
+                      : h.main.key("inspector").children(
+                          thread
+                            ? [threadList(h, model, rows, thread), conversation(h, model, thread)]
+                            : missing
+                              ? h.p.class("empty").children(
                                   "This exchange isn’t available. ",
-                                  Button(h, { onPress: Msg.Searched({ search: "" }) }).children(
-                                    "Show all",
-                                  ),
+                                  Button(h, {
+                                    onPress: Msg.Searched({ search: "" }),
+                                  }).children("Show all"),
                                 )
-                            : model.threads.length
-                              ? noMatches(h)
-                              : h.p
-                                  .class("empty")
-                                  .children(
-                                    model.owner ? "No exchanges yet." : "No local exchanges yet.",
-                                  ),
-                      ),
-        );
+                              : model.threads.length
+                                ? noMatches(h)
+                                : emptyInbox(h, model),
+                        ),
+      );
     },
   })
-  .pipe(Component.provide(Layer.merge(Save.layer, Access.layer)));
+  .pipe(Component.provide(Layer.mergeAll(Save.layer, Access.layer, Copy.layer)));

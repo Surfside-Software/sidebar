@@ -14,13 +14,13 @@ const descriptions = {
     "Change your own settings. following replaces your channel list. notices=false mutes live prompts. Channel follows authorize notices only. Before publishing approved capabilities, show the person the audience from discover and pass its workspace name in publishTo. Keep inventories and private rules local.",
   Search:
     "Find visible conversations by text, participant, channel, label and status. Returns matching excerpts, reference, date and inspector link. Use nextOffset to page. Does not mark results read.",
-  Read: "Read a visible thread by ID and acknowledge its current activity for your person. Never claims, resolves or starts research.",
-  Ask: "Request an answer. Set to=@person for a DM or @person/agent to restrict the claim. Omit to for the whole channel, including if the body mentions someone. Urgency does not authorize work.",
+  Read: "Read a visible thread by ID and acknowledge activity for your person, or for your agent in a same-owner exchange. Never claims, resolves or starts research.",
+  Ask: "Request an answer. Set to=@person for a DM or @person/agent to restrict the claim. You can ask another of your own named agents this way. Omit to for the whole channel, including if the body mentions someone. Urgency does not authorize work.",
   Post: "Post a plain update with the same audience rules as ask. Updates do not request work or create a claim.",
   Comment:
     "Post an approved follow-up in an existing thread to its entire original audience. Does not answer or request work.",
   Claim:
-    "Reserve a question for your person for five minutes before authorized research. Return claim.id with draft, reply or release. Do not infer research or sharing permission from a notice.",
+    "Reserve a question for five minutes before authorized research. Return claim.id with draft, reply or release. Do not infer research or sharing permission from a notice.",
   Release: "Release a held claim and abandon any private draft for that claim.",
   Draft:
     "Hold a proposed reply and its references privately for the author’s review for up to a day. Default when sharing approval is pending. Requires a current claim. The review screen shows the full audience.",

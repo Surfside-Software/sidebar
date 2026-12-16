@@ -1,5 +1,5 @@
 import { type Match, type Operation } from "./agents.ts";
-import { activity, person } from "./exchange.ts";
+import { activity, internal, party, person } from "./exchange.ts";
 import type { Message, Thread } from "./inbox.ts";
 
 type Query = Extract<Operation, { _tag: "Search" | "Inbox" }>;
@@ -7,8 +7,8 @@ type Query = Extract<Operation, { _tag: "Search" | "Inbox" }>;
 /** Only run this on visible, projected threads, before pagination. */
 export function matchesStatus(thread: Thread, query: Query, client: string, seen: number) {
   if (query.channel && query.channel !== thread.channel) return false;
-  const owner = person(client);
-  const mine = person(thread.question.author) === owner;
+  const owner = party(thread, client);
+  const mine = party(thread, thread.question.author) === owner;
 
   switch (query.status) {
     case "open":
@@ -26,6 +26,9 @@ export function matchesStatus(thread: Thread, query: Query, client: string, seen
     case "replies":
       return mine && !!thread.replies.length;
     case "unread": {
+      // The person's other agents can read this exchange but are not asked to act on it.
+      if (internal(thread) && owner !== thread.to && !mine) return false;
+
       const latest = [thread.question, ...thread.replies, ...(thread.comments ?? [])].sort(
         (a, b) => b.time - a.time,
       )[0];
@@ -35,7 +38,7 @@ export function matchesStatus(thread: Thread, query: Query, client: string, seen
           ? thread.clarification.by
           : latest?.author;
 
-      return !!author && person(author) !== owner && seen < activity(thread);
+      return !!author && party(thread, author) !== owner && seen < activity(thread);
     }
 
     default:

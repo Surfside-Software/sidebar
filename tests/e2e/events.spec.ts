@@ -75,7 +75,13 @@ test("request-scoped MCP events survive reconnects, enforce recipients and retai
       result: {
         supportedVersions: [protocol, "2025-11-25"],
         capabilities: { extensions: { [extension]: {} } },
+        ttlMs: 0,
+        cacheScope: "private",
       },
+    });
+    // Strict 2026-07-28 clients such as OpenCode reject list results without cache hints.
+    expect(await (await rpc(first, "tools/list")).json()).toMatchObject({
+      result: { tools: expect.arrayContaining([]), ttlMs: 0, cacheScope: "private" },
     });
     expect(await (await rpc(first, "events/list")).json()).toMatchObject({
       result: { events: [{ name: questionEvent, delivery: ["poll", "push"] }] },
@@ -132,6 +138,117 @@ test("request-scoped MCP events survive reconnects, enforce recipients and retai
     expect((await first.call("inbox", { status: "waiting" })).threads.length).toBeGreaterThan(0);
     await first.manage({ client: "@sam/first", enabled: false });
     expect((await rpc(first, "events/poll", { cursor })).status).toBe(403);
+  } finally {
+    await pilot.close();
+  }
+});
+
+async function refused(actor: Actor, name: string, args: Record<string, Schema.Json>) {
+  const response = await actor.post(
+    "/api/v1/operations",
+    JSON.stringify({ tool: "sidebar_" + name, arguments: args }),
+  );
+
+  return Schema.decodeUnknownSync(
+    Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
+  )(await response.json()).error;
+}
+
+test("one person's named agents exchange a private question with exact delivery", async ({
+  browser,
+}) => {
+  test.setTimeout(60000);
+  const pilot = await installation(browser);
+
+  try {
+    const avery = await pilot.pair("avery", "desk");
+    await avery.invite("sam");
+    const desk = await pilot.pair("sam", "desk");
+    const research = await pilot.pair("sam", "research", desk.page);
+    const laptop = await pilot.pair("sam", "laptop", desk.page);
+
+    const [start, asker, other, outside] = await Promise.all([
+      poll(research, null),
+      poll(desk, null),
+      poll(laptop, null),
+      poll(avery, null),
+    ]);
+
+    const ask = {
+      channel: "review",
+      body: "Synthetic inner question",
+      to: "@sam/research",
+      requestId: "inner",
+    };
+
+    const [asked] = (await desk.call("ask", ask)).threads;
+    const id = asked?.id ?? "";
+    expect((await desk.call("ask", ask)).threads[0]?.id).toBe(id);
+    expect(await refused(desk, "ask", { ...ask, requestId: "self", to: "@sam/desk" })).toBe(
+      "Different recipient",
+    );
+    expect(await refused(desk, "ask", { ...ask, requestId: "person", to: "@sam" })).toBe(
+      "Different recipient",
+    );
+
+    const delivered = await poll(research, start.cursor);
+    expect(delivered.events.map((event) => event.eventId)).toEqual([id]);
+
+    for (const [actor, before] of [
+      [desk, asker],
+      [laptop, other],
+      [avery, outside],
+    ] as const)
+      expect((await poll(actor, before.cursor)).events).toHaveLength(0);
+
+    expect(await refused(avery, "read", { id })).toBe("Unknown question");
+    expect(await refused(laptop, "claim", { id, requestId: "steal" })).toBe("Different recipient");
+    expect(await refused(desk, "claim", { id, requestId: "own" })).toBe("Different recipient");
+
+    const claim = (await research.call("claim", { id, requestId: "claim" })).threads[0]?.claim;
+    expect(claim?.client).toBe("@sam/research");
+
+    const answered = await research.call("reply", {
+      id,
+      claimId: claim?.id ?? "",
+      requestId: "reply",
+      body: "Synthetic inner answer",
+      source: { title: "Synthetic log", excerpt: "Row 18" },
+    });
+
+    const answerId = answered.threads[0]?.replies[0]?.id ?? "";
+    await research.call("read", { id });
+
+    const unread = async (actor: Actor) =>
+      (await actor.call("inbox", { status: "unread" })).threads.map((row) => row.id);
+
+    expect(await unread(desk)).toContain(id);
+    expect(await unread(research)).not.toContain(id);
+    expect(await unread(laptop)).not.toContain(id);
+    expect(
+      await refused(research, "resolve", {
+        id,
+        requestId: "self-accept",
+        action: "accept",
+        answerId,
+      }),
+    ).toBe("Access denied");
+
+    await desk.call("read", { id });
+
+    const clarified = await desk.call("resolve", {
+      id,
+      requestId: "clarify",
+      action: "clarify",
+      answerId,
+      question: "Which row exactly?",
+    });
+
+    expect(clarified.threads[0]?.clarification?.to).toBe("@sam/research");
+    expect(await unread(research)).toContain(id);
+    expect(await unread(desk)).not.toContain(id);
+    expect((await poll(research, delivered.cursor)).events).toHaveLength(0);
+    expect((await avery.call("search", { text: "Synthetic inner" })).matches ?? []).toEqual([]);
   } finally {
     await pilot.close();
   }

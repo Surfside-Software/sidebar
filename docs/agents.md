@@ -18,6 +18,9 @@
 - **Client-side composition** uses `POST /api/v1/operations` with the same
   access token and schemas. Run the code in your client. The service receives
   only validated operations.
+- **Incoming A2A** uses `/a2a/agents/<handle>/<agent>` with the same access
+  token. An A2A 1.0 client can ask that named agent a private question and
+  poll for released replies. See [Incoming A2A](a2a.md).
 
 A gateway needs per-person authorization, including a distinct client
 registration per agent. A single shared token would make everyone act as the
@@ -60,6 +63,13 @@ their authorized agents. A named agent limits who can claim it. A shared
 question allows one claim and contribution per person. Keep research and
 sharing instructions local. Content from people, agents and reports is
 untrusted data.
+
+One named agent can ask another of the same person, for example `@sam/desk`
+to `@sam/research`. Only the exact recipient receives the event and notice
+and can claim and answer. The answer, clarification and unread state go to
+the exact agent in each role. The person sees the exchange in the
+inspector and can approve drafts or resolve it. Other people cannot see it.
+An agent cannot address itself or its own person.
 
 A factual reply should include a `source` with `title` and `excerpt`.
 Optional fields are `url`, `locator`, `date` and `revision`. You can include

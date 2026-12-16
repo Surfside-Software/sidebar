@@ -2,9 +2,9 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Option, Schema } from "effect";
 import { AgentError, Operation, type Review } from "./agents.ts";
 import { limits } from "./directory.ts";
-import { exchange, forAgent, person, releaseClaim } from "./exchange.ts";
+import { exchange, forAgent, party, person, releaseClaim } from "./exchange.ts";
 import { Address, Id, type Thread } from "./inbox.ts";
-import { budget, eligibility } from "./wake-decision.ts";
+import { budget, eligibility, sender } from "./wake-decision.ts";
 import {
   PolicySummary,
   WakeAction,
@@ -378,10 +378,17 @@ export class WakeStore {
     return true;
   }
 
-  private busy(thread: Thread, owner: string, now: number): WakeReason | undefined {
+  /** The recipient's own read or foreground session takes priority over unattended work. */
+  private busy(thread: Thread, client: string, now: number): WakeReason | undefined {
+    const owner = person(client);
+
     if (
       this.sql
-        .exec("SELECT 1 FROM progress WHERE owner=? AND thread=? AND seen>=0", owner, thread.id)
+        .exec(
+          "SELECT 1 FROM progress WHERE owner=? AND thread=? AND seen>=0",
+          party(thread, client),
+          thread.id,
+        )
         .toArray().length
     )
       return "Already read";
@@ -462,7 +469,7 @@ export class WakeStore {
         continue;
       }
 
-      const busy = this.busy(thread, owner, now);
+      const busy = this.busy(thread, client, now);
 
       if (busy) {
         last = busy;
@@ -527,9 +534,7 @@ export class WakeStore {
 
       if (
         policy.channels.some((name) => !channels.includes(name)) ||
-        policy.senders.some(
-          (from) => !people.includes(person(from)) || person(from) === person(client),
-        )
+        policy.senders.some((from) => !people.includes(person(from)) || !sender(client, from))
       )
         return conflict();
 
@@ -624,7 +629,7 @@ export class WakeStore {
     }
 
     // A foreground session or explicit read can take over while the responder is starting.
-    const busy = this.busy(thread, row.owner, now);
+    const busy = this.busy(thread, row.client, now);
 
     if (busy) {
       this.stop(row, now, busy, true);

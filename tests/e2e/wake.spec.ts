@@ -67,8 +67,7 @@ test("competing machines reserve once, cannot reuse begin, and only a person can
     const second = await b.propose();
     const page = a.actor.page;
     await page.goto(pilot.origin + "/pilot");
-    await page.getByRole("button", { name: "Filters and tools" }).click();
-    await page.getByRole("button", { name: "Connections" }).click();
+    await page.getByRole("button", { name: "Agents", exact: true }).click();
     const row = page.locator("section.connection").filter({ hasText: "@sam/first" });
     await expect(row).toContainText(policy.fingerprint.slice(0, 12));
     await row.getByRole("button", { name: "Approve wake" }).click();

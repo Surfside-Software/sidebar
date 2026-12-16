@@ -29,6 +29,7 @@ import {
   noticeFor,
   releaseClaim,
   forAgent,
+  party,
   person,
   publicThread,
   reviewDraft,
@@ -111,6 +112,7 @@ const MemberRequest = Schema.Union([
     owner: Address,
     clientId: Schema.String,
     operation: Operation,
+    taskRecipient: Schema.optionalKey(Address),
   }),
 ]);
 
@@ -258,12 +260,13 @@ export class Workspace extends DurableObject {
     return row ? parsePreferences(row.settings) : defaults;
   }
 
-  private progress(client: Client, id: string) {
+  /** Read position and notice lease for whoever holds this client's role in the thread. */
+  private progress(thread: Thread, client: Client) {
     const [row] = this.sql
       .exec(
         "SELECT seen,offered,retryAt,attempts FROM progress WHERE owner=? AND thread=?",
-        person(client),
-        id,
+        party(thread, client),
+        thread.id,
       )
       .toArray();
 
@@ -370,6 +373,12 @@ export class Workspace extends DurableObject {
         workspace: space,
         channels,
         admin,
+        people,
+        directory: this.connections().flatMap((entry) =>
+          entry.enabled && Schema.is(Address)(entry.client) && people.includes(person(entry.client))
+            ? [{ client: entry.client, capabilities: this.preferences(entry.client).capabilities }]
+            : [],
+        ),
         reports: admin ? this.queue.list() : undefined,
         pendingFeedback: this.queue.pending(owner),
         connections: this.connections().flatMap((entry) =>
@@ -451,7 +460,7 @@ export class Workspace extends DurableObject {
       return this.hooks.update(grant.address, input.operation, now);
     }
 
-    return this.agent(grant.address, input.operation, now, context);
+    return this.agent(grant.address, input.operation, now, context, input.taskRecipient);
   }
 
   /** Strictly read-only workspace snapshot for the live terminal viewer. Never mutates state. */
@@ -467,7 +476,7 @@ export class Workspace extends DurableObject {
       visibleIds.add(row.id);
 
       if (threads.length >= 100) continue;
-      const seen = this.progress(client, row.id)?.seen ?? -1;
+      const seen = this.progress(row, client)?.seen ?? -1;
 
       if (matchesStatus(row, unreadQuery, client, seen)) unread.push(row.id);
       threads.push(publicThread(forAgent(row, client, now), client, false));
@@ -520,7 +529,13 @@ export class Workspace extends DurableObject {
     });
   }
 
-  private agent(client: Client, op: Operation, now: number, context?: typeof Context.Type) {
+  private agent(
+    client: Client,
+    op: Operation,
+    now: number,
+    context?: typeof Context.Type,
+    taskRecipient?: string,
+  ) {
     const admin = context?.admin ?? true;
     const channels = context?.channels ?? defaultChannels;
     this.sql.exec(
@@ -582,7 +597,7 @@ export class Workspace extends DurableObject {
           client,
           thread,
           now,
-          this.progress(client, row.id),
+          this.progress(row, client),
           following.includes(thread.channel),
         );
 
@@ -593,7 +608,7 @@ export class Workspace extends DurableObject {
           `INSERT INTO progress(owner,thread,offered,agent,retryAt,attempts) VALUES (?,?,?,?,?,?)
            ON CONFLICT(owner,thread) DO UPDATE SET offered=excluded.offered,agent=excluded.agent,
            retryAt=excluded.retryAt,attempts=excluded.attempts`,
-          person(client),
+          party(row, client),
           row.id,
           pending.offered,
           client,
@@ -620,7 +635,7 @@ export class Workspace extends DurableObject {
 
       for (const row of this.records()) {
         if (isSample(row.id) || !visibleTo(row, client)) continue;
-        const seen = op.status === "unread" ? (this.progress(client, row.id)?.seen ?? -1) : -1;
+        const seen = op.status === "unread" ? (this.progress(row, client)?.seen ?? -1) : -1;
 
         if (!matchesStatus(row, op, client, seen)) continue;
         const thread = publicThread(forAgent(row, client, now), client);
@@ -766,6 +781,10 @@ export class Workspace extends DurableObject {
       return denied("Recipient unavailable");
     const record = "id" in op && !isSample(op.id) ? this.thread(op.id) : undefined;
 
+    // Check the A2A task audience before a Read can acknowledge a different conversation.
+    if (taskRecipient && (record?.question.author !== client || record.to !== taskRecipient))
+      return denied("Unknown question");
+
     const existing =
       record && visibleTo(record, client) ? forAgent(record, client, now) : undefined;
 
@@ -779,7 +798,7 @@ export class Workspace extends DurableObject {
       this.sql.exec(
         `INSERT INTO progress(owner,thread,seen) VALUES (?,?,?)
          ON CONFLICT(owner,thread) DO UPDATE SET seen=excluded.seen`,
-        person(client),
+        party(updated, client),
         updated.id,
         activity(updated),
       );

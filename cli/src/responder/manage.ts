@@ -74,7 +74,7 @@ export const manage = (profile: Selection, setting: Setting, path: string, accep
               result.status.state === "pending"
                 ? "Compare policy " +
                   code +
-                  " in Sidebar under Filters and tools → Connections. Approve wake there to allow private drafts."
+                  " in Sidebar under Agents. Approve wake there to allow private drafts."
                 : "Policy " + code + " already installed. Run sidebar wake status.",
           };
         }

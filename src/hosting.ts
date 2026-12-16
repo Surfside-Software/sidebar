@@ -12,4 +12,5 @@ export const workerRoutes = [
   "/consent",
   "/pilot",
   "/pilot/*",
+  "/a2a/*",
 ];

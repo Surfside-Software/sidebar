@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Schema } from "effect";
 import type { Thread } from "../src/inbox.ts";
 import { Rules, working } from "../src/wake.ts";
-import { budget, eligibility } from "../src/wake-decision.ts";
+import { budget, eligibility, sender } from "../src/wake-decision.ts";
 
 const rules = Rules.make({
   channels: ["review"],
@@ -68,5 +68,39 @@ describe("deterministic wake decisions", () => {
     expect(budget(rules.limits, { active: 1, runs: 1, cents: 0 })).toBe("Concurrency limit");
     expect(budget(rules.limits, { active: 0, runs: 3, cents: 0 })).toBe("Daily run limit");
     expect(budget(rules.limits, { active: 0, runs: 1, cents: 5 })).toBe("Daily spend limit");
+  });
+});
+
+describe("wake between one person's agents", () => {
+  const inner: Thread = {
+    ...thread,
+    to: "@sam/research",
+    question: { ...thread.question, author: "@sam/desk" },
+  };
+
+  const own = (changes: Partial<Thread>, senders: string[], client = "@sam/research") =>
+    eligibility({ ...inner, ...changes }, client, { ...rules, senders }, time, ["@avery", "@sam"]);
+
+  it("requires consent naming the exact sending agent", () => {
+    expect(own({}, ["@sam/desk"])).toBeUndefined();
+    expect(own({}, ["@sam"])).toBe("Sender not allowed");
+    expect(own({}, ["@sam/laptop"])).toBe("Sender not allowed");
+    expect(own({}, ["@sam/desk"], "@sam/laptop")).toBe("No longer eligible");
+    expect(own({ to: "@sam" }, ["@sam/desk", "@sam"])).toBe("No longer eligible");
+    expect([
+      sender("@sam/research", "@sam/desk"),
+      sender("@sam/research", "@sam"),
+      sender("@sam/research", "@sam/research"),
+      sender("@sam/research", "@avery"),
+    ]).toEqual([true, false, false, true]);
+  });
+
+  it("never wakes for replies, clarifications or later activity, so runs cannot chain", () => {
+    const answer = { ...inner.question, author: "@sam/research" };
+    const clarification = { id: "a", by: "@sam/desk", to: "@sam/research", body: "Row?", time };
+    expect(own({ replies: [answer] }, ["@sam/desk"])).toBe("No longer eligible");
+    expect(own({ clarification }, ["@sam/desk"])).toBe("No longer eligible");
+    expect(own({ comments: [answer] }, ["@sam/desk"])).toBe("No longer eligible");
+    expect(own({ update: true }, ["@sam/desk"])).toBe("No longer eligible");
   });
 });

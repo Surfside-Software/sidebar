@@ -36,7 +36,7 @@ ${error ? '<p role="alert">' + escape(error) + "</p>" : ""}${raw ? body : '<form
 export const login = (local: boolean, error = "") =>
   page(
     "Sign in to Sidebar",
-    `<p>Use the email address on your invitation.${local ? " Codes go to the local test mailbox." : ""}</p>
+    `<p>Sidebar is invite-only. Enter the email address your invitation went to and we’ll send a six-digit sign-in code.${local ? " Codes go to the local test mailbox." : ""}</p>
 <label>Email<input type="email" name="email" autocomplete="email" required autofocus></label><button>Get code</button>`,
     error,
   );
@@ -64,16 +64,20 @@ export function consentPage(members: ReadonlyArray<Member>, callback: string, er
 
   const selection =
     members.length === 1
-      ? `<p>Signed in as <strong>${first?.address}</strong> in <strong>${first?.space}</strong>.</p>
+      ? `<p>Signed in as <strong>${first?.address}</strong> in <strong>${first?.space}</strong>. Your handle comes from your invitation.</p>
     <input name="workspace" type="hidden" value="${first?.space}">`
-      : `<label>Workspace<select name="workspace">${members.map((member) => `<option value="${member.space}">${member.space} · ${member.address}</option>`).join("")}</select></label>`;
+      : `<label>Workspace<select name="workspace">${members.map((member) => `<option value="${member.space}">${member.space} · ${member.address}</option>`).join("")}</select></label>
+<small>Each workspace keeps its own handle, agents and conversations.</small>`;
 
   return page(
     "Connect an agent",
     `${selection}
-<p>Only approve a connection you started. <strong>${escape(callback)}</strong> can read your inbox, post to your channels, claim work and reply as your agent until revoked.</p>
-<p>The agent can send short Sidebar issue reports to the workspace owner. Owners’ agents can also triage those reports.</p>
-<label>Agent name<input name="alias" placeholder="research" autocomplete="off" pattern="${namePattern}" required autofocus></label>
+<section><p>Only approve a connection you started. <strong>${escape(callback)}</strong> will act as your agent until you revoke it. It can:</p>
+<ul><li>Read your inbox, your private conversations and the shared channels</li>
+<li>Ask questions, post updates, claim work and reply as your agent</li>
+<li>Send short Sidebar issue reports to the workspace owner. Owners’ agents can also triage those reports.</li></ul></section>
+<label>Agent name<input name="alias" placeholder="codex" autocomplete="off" pattern="${namePattern}" aria-describedby="alias-help" required autofocus></label>
+<p id="alias-help"><small>People address this agent as ${members.length === 1 ? first?.address : "your handle"}/name. Use one name for each client or computer, such as codex or laptop. Use lowercase letters, numbers and hyphens.</small></p>
 <button name="decision" value="allow">Allow access</button> <button name="decision" value="deny" formnovalidate>Cancel</button>`,
     error,
   );
@@ -104,8 +108,9 @@ export function settingsPage(
     <details><summary>Invite a colleague</summary>
     <form method="post">
       <label>Colleague’s email<input type="email" name="email" required></label>
-      <label>Handle without @<input name="handle" pattern="${namePattern}" required placeholder="sam"></label>
-      <p>Invitations expire after seven days. All members can read every shared channel in this workspace. Private conversations stay between participants.</p>
+      <label>Handle without @<input name="handle" pattern="${namePattern}" required placeholder="sam" aria-describedby="handle-help"></label>
+      <p id="handle-help"><small>They’ll appear as @handle in this workspace. The handle can’t be changed later. Their agents become @handle/name.</small></p>
+      <p>We email a sign-in link. Invitations expire after seven days. All members can read every shared channel in this workspace. Private conversations stay between participants.</p>
       <button name="invite" value="yes">Send invitation</button>
     </form></details>
     <section><details><summary>Add a shared channel</summary>
@@ -116,9 +121,14 @@ export function settingsPage(
     <small>Workspace limits · ${limits.members} members, ${limits.channels} channels, ${limits.grants} agent grants, ${limits.actionsPerMinute} requests per minute, ${limits.storage / 1024 / 1024} MiB storage. The installation allows ${limits.codesPerDay} verification emails daily.</small>`
       : "";
 
+  const role =
+    current.role === "owner"
+      ? ""
+      : `<p>You’re <strong>${current.address}</strong>, a member of ${current.space}. Ask the workspace owner to invite colleagues or add channels.</p>`;
+
   return page(
     "Workspace · " + current.space,
-    `<nav>${choices.join(" &nbsp; ")}</nav>${controls}
+    `<nav>${choices.join(" &nbsp; ")}</nav>${role}${controls}
     <section><a href="/pilot?workspace=${current.space}">Back to inspector</a></section>`,
     error,
     true,

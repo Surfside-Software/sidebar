@@ -146,13 +146,27 @@ try {
   assert.ok(!notices.includes(process.cwd()));
 
   // Confirm every npm package actually bundled into the CLI has a notice entry.
+  // OpenTUI imports every native variant. Only this platform's glibc package is installed.
+  const external = [
+    "darwin-x64",
+    "darwin-arm64",
+    "linux-x64",
+    "linux-arm64",
+    "linux-x64-musl",
+    "linux-arm64-musl",
+    "win32-x64",
+    "win32-arm64",
+  ].flatMap((target) =>
+    target === process.platform + "-" + process.arch ? [] : ["@opentui/core-" + target],
+  );
+
   const bundleAudit = await run(
     "bun",
     [
       "-e",
       [
         'const res = await Bun.build({ entrypoints: ["cli/src/cli.ts"], target: "bun", metafile: true,',
-        '  external: ["@opentui/core-darwin-x64","@opentui/core-darwin-arm64","@opentui/core-linux-arm64","@opentui/core-linux-x64-musl","@opentui/core-linux-arm64-musl","@opentui/core-win32-x64","@opentui/core-win32-arm64"],',
+        "  external: " + JSON.stringify(external) + ",",
         '  define: { "process.env.OPENTUI_LIBC": JSON.stringify("glibc") } });',
         "const pkgs = new Set();",
         "for (const input of Object.keys(res.metafile?.inputs ?? {})) {",

@@ -3,6 +3,7 @@ import { once } from "node:events";
 import type { Miniflare } from "miniflare";
 
 const headers = [
+  "a2a-version",
   "accept",
   "authorization",
   "content-type",

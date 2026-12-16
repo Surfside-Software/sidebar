@@ -196,17 +196,21 @@ export async function modern(request: Request, run: Run, route: Route) {
       supported: [protocol],
     });
   const urls = allowedEndpoints(route.urls, route.origin);
+  // 2026-07-28 requires cache hints on discovery and list results. Grants and tools can change, so never cache.
+  const fresh = { ttlMs: 0, cacheScope: "private" };
 
   if (method === "server/discover")
     return result(id, {
       supportedVersions: [protocol, "2025-11-25"],
       capabilities: { tools: {}, extensions: { [extension]: {} } },
       instructions,
+      ...fresh,
     });
 
   if (method === "ping") return result(id, {});
 
-  if (method === "tools/list") return result(id, { tools: definitions.map(({ tool }) => tool) });
+  if (method === "tools/list")
+    return result(id, { tools: definitions.map(({ tool }) => tool), ...fresh });
 
   if (method === "tools/call") {
     if (!Schema.is(Schema.String)(name) || (args !== undefined && !Schema.is(RecordValue)(args)))

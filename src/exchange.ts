@@ -22,6 +22,28 @@ export function person(address: string) {
   return address.split("/")[0] ?? address;
 }
 
+/** A question from one named agent to another named agent of the same person. */
+export function internal(thread: Pick<Thread, "to" | "question">) {
+  const { to, question } = thread;
+
+  return !!to?.includes("/") && to !== question.author && person(to) === person(question.author);
+}
+
+/**
+ * The identity that holds a role in a thread. Inside one person's own exchange each
+ * named agent keeps its own role and read position. Otherwise roles belong to the person.
+ */
+export function party(thread: Pick<Thread, "to" | "question">, address: string) {
+  return internal(thread) ? address : person(address);
+}
+
+/** The asker's agent, or that person signed in to the inspector, may resolve the question. */
+function asks(thread: Thread, client: string) {
+  const author = thread.question.author;
+
+  return party(thread, author) === party(thread, client) || client === person(author);
+}
+
 /** A pilot address means a private conversation. Legacy local targets stay shared. */
 export function visibleTo(thread: Thread, client: string) {
   return (
@@ -102,22 +124,23 @@ export function noticeFor(
   if (thread.closed || thread.update || thread.claim) return;
 
   const version = activity(thread);
-  const owner = person(client);
-  const asking = person(thread.question.author) === owner;
+  const owner = party(thread, client);
+  const asking = party(thread, thread.question.author) === owner;
   const answer = thread.replies.at(-1);
   const broadcast = !thread.to && !asking && following;
 
   const clarification = thread.clarification?.to === owner;
 
   if (asking) {
-    if (!answer || person(answer.author) === owner) return;
+    if (!answer || party(thread, answer.author) === owner) return;
 
     if (thread.events?.some((event) => event.action === "Retrieved" && event.time >= answer.time))
       return;
   } else {
     if (!broadcast && !addressedTo(thread.to, client) && !(clarification && !thread.to)) return;
 
-    if (!clarification && thread.replies.some((reply) => person(reply.author) === owner)) return;
+    if (!clarification && thread.replies.some((reply) => party(thread, reply.author) === owner))
+      return;
   }
 
   // Another person's contribution doesn't generate a new question for channel followers.
@@ -201,7 +224,9 @@ function contribute(thread: Thread, reply: Message): Thread {
   const { claim: _claim, clarification, ...rest } = thread;
 
   const pending =
-    clarification && clarification.to !== person(reply.author) ? { ...rest, clarification } : rest;
+    clarification && clarification.to !== party(thread, reply.author)
+      ? { ...rest, clarification }
+      : rest;
 
   return { ...pending, replies: [...thread.replies, reply] };
 }
@@ -245,7 +270,7 @@ export function resolveQuestion(
   thread: Thread,
   time: number,
 ): Thread | AgentError {
-  if (person(thread.question.author) !== person(client)) return rejected("Access denied");
+  if (!asks(thread, client)) return rejected("Access denied");
 
   const { action, question, answerId } = operation;
 
@@ -291,7 +316,7 @@ export function resolveQuestion(
   }
 
   if (!question) return rejected("Invalid request");
-  const to = person(target.author);
+  const to = party(thread, target.author);
 
   return append(
     { ...rest, clarification: { id: answerId, by: client, to, time, body: question } },
@@ -319,7 +344,13 @@ export function exchange(
   if (Operation.guards.Ask(operation) || Operation.guards.Post(operation)) {
     const { channel, to } = operation;
 
-    if (to && person(to) === person(client)) return rejected("Different recipient");
+    // A person can route a question between two of their own named agents, never to itself.
+    if (
+      to &&
+      person(to) === person(client) &&
+      (to === client || !to.includes("/") || !client.includes("/"))
+    )
+      return rejected("Different recipient");
 
     const asked: Thread = {
       id,
@@ -346,7 +377,7 @@ export function exchange(
 
   if (Operation.guards.Read(operation)) {
     if (
-      person(thread.question.author) !== person(client) ||
+      party(thread, thread.question.author) !== party(thread, client) ||
       !thread.replies.length ||
       thread.events?.some(
         (event) => event.action === "Retrieved" && event.time >= (thread.replies.at(-1)?.time ?? 0),
@@ -377,7 +408,7 @@ export function exchange(
 
   if (thread.to && !addressedTo(thread.to, client)) return rejected("Different recipient");
 
-  if (person(thread.question.author) === person(client))
+  if (party(thread, thread.question.author) === party(thread, client))
     return rejected("Cannot claim your own question");
 
   if (Operation.guards.Correct(operation)) {
@@ -405,7 +436,7 @@ export function exchange(
     if (thread.claim) return rejected("Already claimed");
 
     if (
-      thread.clarification?.to !== person(client) &&
+      thread.clarification?.to !== party(thread, client) &&
       thread.replies.some((reply) =>
         client.startsWith("@") ? person(reply.author) === person(client) : reply.author !== "You",
       )
