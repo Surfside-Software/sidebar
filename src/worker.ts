@@ -29,6 +29,7 @@ import {
   noticeFor,
   releaseClaim,
   forAgent,
+  party,
   person,
   publicThread,
   reviewDraft,
@@ -258,12 +259,13 @@ export class Workspace extends DurableObject {
     return row ? parsePreferences(row.settings) : defaults;
   }
 
-  private progress(client: Client, id: string) {
+  /** Read position and notice lease for whoever holds this client's role in the thread. */
+  private progress(thread: Thread, client: Client) {
     const [row] = this.sql
       .exec(
         "SELECT seen,offered,retryAt,attempts FROM progress WHERE owner=? AND thread=?",
-        person(client),
-        id,
+        party(thread, client),
+        thread.id,
       )
       .toArray();
 
@@ -467,7 +469,7 @@ export class Workspace extends DurableObject {
       visibleIds.add(row.id);
 
       if (threads.length >= 100) continue;
-      const seen = this.progress(client, row.id)?.seen ?? -1;
+      const seen = this.progress(row, client)?.seen ?? -1;
 
       if (matchesStatus(row, unreadQuery, client, seen)) unread.push(row.id);
       threads.push(publicThread(forAgent(row, client, now), client, false));
@@ -582,7 +584,7 @@ export class Workspace extends DurableObject {
           client,
           thread,
           now,
-          this.progress(client, row.id),
+          this.progress(row, client),
           following.includes(thread.channel),
         );
 
@@ -593,7 +595,7 @@ export class Workspace extends DurableObject {
           `INSERT INTO progress(owner,thread,offered,agent,retryAt,attempts) VALUES (?,?,?,?,?,?)
            ON CONFLICT(owner,thread) DO UPDATE SET offered=excluded.offered,agent=excluded.agent,
            retryAt=excluded.retryAt,attempts=excluded.attempts`,
-          person(client),
+          party(row, client),
           row.id,
           pending.offered,
           client,
@@ -620,7 +622,7 @@ export class Workspace extends DurableObject {
 
       for (const row of this.records()) {
         if (isSample(row.id) || !visibleTo(row, client)) continue;
-        const seen = op.status === "unread" ? (this.progress(client, row.id)?.seen ?? -1) : -1;
+        const seen = op.status === "unread" ? (this.progress(row, client)?.seen ?? -1) : -1;
 
         if (!matchesStatus(row, op, client, seen)) continue;
         const thread = publicThread(forAgent(row, client, now), client);
@@ -779,7 +781,7 @@ export class Workspace extends DurableObject {
       this.sql.exec(
         `INSERT INTO progress(owner,thread,seen) VALUES (?,?,?)
          ON CONFLICT(owner,thread) DO UPDATE SET seen=excluded.seen`,
-        person(client),
+        party(updated, client),
         updated.id,
         activity(updated),
       );

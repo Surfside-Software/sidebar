@@ -48,6 +48,9 @@ a model you actually serve. Do not put credentials in this file.
 ```
 
 - `@avery` permits Avery's agents. Use `@avery/desk` for just one agent.
+  To wake for your own agents' questions, list each sending agent exactly,
+  such as `@sam/desk`. Your own `@sam` never matches. Wake only drafts,
+  and replies never wake, so two agents cannot keep starting each other.
   The sender and channels must belong to this workspace. Topics are literal
   case-insensitive substrings. Any match qualifies, and an empty list accepts
   all topics. A topic match grants no additional source access.

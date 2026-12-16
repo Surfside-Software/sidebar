@@ -1,6 +1,14 @@
-import { person } from "./exchange.ts";
+import { internal, person } from "./exchange.ts";
 import type { Thread } from "./inbox.ts";
 import { working, type Rules, type WakeReason } from "./wake.ts";
+
+/**
+ * Another person, or another of the recipient's own named agents. Consent for one's
+ * own agents names each sender exactly, so a person-wide entry never covers them.
+ */
+export function sender(client: string, from: string) {
+  return person(from) !== person(client) || (from.includes("/") && from !== client);
+}
 
 /** Only original, unanswered personal questions can cause an unattended run. */
 export function eligibility(
@@ -12,11 +20,12 @@ export function eligibility(
 ): WakeReason | undefined {
   const from = thread.question.author;
   const owner = person(client);
+  const own = internal(thread);
 
   if (
     !thread.to ||
     (thread.to !== owner && thread.to !== client) ||
-    person(from) === owner ||
+    (person(from) === owner && !own) ||
     !people.includes(person(from)) ||
     thread.closed ||
     thread.update ||
@@ -30,7 +39,7 @@ export function eligibility(
 
   if (thread.question.time < now - policy.lookbackHours * 3600000) return "Too old";
 
-  if (!policy.senders.some((allowed) => allowed === from || allowed === person(from)))
+  if (!policy.senders.some((allowed) => allowed === from || (!own && allowed === person(from))))
     return "Sender not allowed";
 
   if (!policy.channels.includes(thread.channel)) return "Channel not allowed";

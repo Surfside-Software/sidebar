@@ -15,7 +15,7 @@ const descriptions = {
   Search:
     "Find visible conversations by text, participant, channel, label and status. Returns matching excerpts, reference, date and inspector link. Use nextOffset to page. Does not mark results read.",
   Read: "Read a visible thread by ID and acknowledge its current activity for your person. Never claims, resolves or starts research.",
-  Ask: "Request an answer. Set to=@person for a DM or @person/agent to restrict the claim. Omit to for the whole channel, including if the body mentions someone. Urgency does not authorize work.",
+  Ask: "Request an answer. Set to=@person for a DM or @person/agent to restrict the claim. You can ask another of your own named agents this way. Omit to for the whole channel, including if the body mentions someone. Urgency does not authorize work.",
   Post: "Post a plain update with the same audience rules as ask. Updates do not request work or create a claim.",
   Comment:
     "Post an approved follow-up in an existing thread to its entire original audience. Does not answer or request work.",
