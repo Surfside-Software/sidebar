@@ -171,7 +171,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
         operation,
       } as const;
 
-      return a2a && Operation.guards.Read(operation)
+      return a2a && (Operation.guards.Read(operation) || Operation.guards.Comment(operation))
         ? member({ ...input, taskRecipient: a2a.address })
         : member(input);
     };

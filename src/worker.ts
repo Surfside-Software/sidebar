@@ -690,6 +690,10 @@ export class Workspace extends DurableObject {
     if (taskRecipient && (record?.question.author !== client || record.to !== taskRecipient))
       return denied("Unknown question");
 
+    // Acceptance can race the adapter's Read. It finishes an A2A task even if MCP stays open.
+    if (taskRecipient && Operation.guards.Comment(op) && record?.accepted)
+      return denied("Question closed");
+
     const existing =
       record && visibleTo(record, client) ? forAgent(record, client, now) : undefined;
 
