@@ -152,6 +152,7 @@ const parsePreferences = Schema.decodeUnknownSync(Schema.fromJsonString(Preferen
 /** Separate SQLite stores for the local demo and the authenticated pilot. */
 export class Workspace extends DurableObject {
   private readonly sql = this.ctx.storage.sql;
+  private decoded = new Map<string, Thread>();
   private readonly queue: FeedbackQueue;
   private readonly events: EventStore;
   private readonly wake: WakeStore;
@@ -243,11 +244,25 @@ export class Workspace extends DurableObject {
     }
   }
 
+  // Reuse only identical, previously validated SQLite content across inspector
+  // polls. Bound retained input per object and always recompute access and expiry.
   private records() {
-    return this.sql
-      .exec("SELECT content FROM threads ORDER BY rowid DESC")
-      .toArray()
-      .map((row) => decodeThread(row.content));
+    const next = new Map<string, Thread>();
+    const records: Thread[] = [];
+    let remaining = 1024 * 1024;
+
+    for (const { content } of this.sql.exec<{ content: string }>(
+      "SELECT content FROM threads ORDER BY rowid DESC",
+    )) {
+      const thread = this.decoded.get(content) ?? decodeThread(content);
+      records.push(thread);
+      remaining -= content.length;
+
+      if (remaining >= 0) next.set(content, thread);
+    }
+    this.decoded = next;
+
+    return records;
   }
 
   private threads(now: number) {
