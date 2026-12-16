@@ -31,6 +31,8 @@ export async function standalone(
     origin: config.SIDEBAR_ORIGIN,
     owner: config.SIDEBAR_OWNER,
     handle: config.SIDEBAR_HANDLE,
+    turnstileSiteKey: config.SIDEBAR_TURNSTILE_SITE_KEY ?? "",
+    turnstileSecret: config.SIDEBAR_TURNSTILE_SECRET ?? "",
     signup: config.SIDEBAR_SIGNUP ?? "invite",
     from: config.SIDEBAR_FROM,
     secret: config.SIDEBAR_SECRET,

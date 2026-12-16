@@ -15,6 +15,9 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 
 type Settings = {
   origin: string;
+  turnstileSiteKey?: string;
+  turnstileSecret?: string;
+  outboundService?: MiniflareFetcherBinding;
   webhookUrls?: string;
   oauthRedirectHosts?: string;
   secret: string;
@@ -62,6 +65,7 @@ export async function runtimeOptions(settings: Settings) {
     resourceTmpPath: "outbox" in settings ? settings.outbox : undefined,
     workers: [
       {
+        dev: { outboundService: settings.outboundService },
         config: {
           name: "sidebar",
           compatibilityDate: "2026-12-08",
@@ -78,6 +82,8 @@ export async function runtimeOptions(settings: Settings) {
             APP_STAGE: text(settings.stage),
             SIDEBAR_WEBHOOK_URLS: text(settings.webhookUrls ?? ""),
             SIDEBAR_OAUTH_REDIRECT_HOSTS: text(settings.oauthRedirectHosts ?? ""),
+            SIDEBAR_TURNSTILE_SITE_KEY: text(settings.turnstileSiteKey ?? ""),
+            SIDEBAR_TURNSTILE_SECRET: text(settings.turnstileSecret ?? ""),
             SIDEBAR_HANDLE: text(settings.handle),
             SIDEBAR_SIGNUP: text(
               "outbox" in settings

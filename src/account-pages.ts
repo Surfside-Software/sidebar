@@ -37,14 +37,36 @@ ${error ? '<p role="alert">' + escape(error) + "</p>" : ""}${raw ? body : '<form
   );
 }
 
-export const login = (local: boolean, signup: Installation["signup"] = "invite", error = "") =>
-  page(
+export function login(
+  local: boolean,
+  signup: Installation["signup"] = "invite",
+  error = "",
+  siteKey?: string,
+) {
+  const widget = siteKey
+    ? `<div class="cf-turnstile" data-sitekey="${escape(siteKey)}" data-size="flexible"></div>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`
+    : "";
+
+  const response = page(
     "Sign in to Sidebar",
     `<p>${signup === "open" ? "Enter your email to sign in or create a workspace. We’ll send a six-digit sign-in code." : "Sidebar is invite-only. Enter the email address your invitation went to and we’ll send a six-digit sign-in code."}${local ? " Codes go to the local test mailbox." : ""}</p>
-<label>Email<input type="email" name="email" autocomplete="email" required autofocus></label><button>Get code</button>
+<label>Email<input type="email" name="email" autocomplete="email" required autofocus></label>${widget}<button>Get code</button>
 ${local ? "" : '<p><small>Hosted Sidebar · <a href="https://sidebar.run/terms">Terms</a> · <a href="https://sidebar.run/privacy">Privacy</a></small></p>'}`,
     error,
   );
+
+  if (siteKey) {
+    const policy = response.headers.get("content-security-policy");
+    response.headers.set(
+      "content-security-policy",
+      policy +
+        "; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com",
+    );
+  }
+
+  return response;
+}
 
 export function codePage(local: boolean, email: string, error = "") {
   const recipient = email
@@ -107,6 +129,30 @@ export function workspacePage(
     error,
     true,
   );
+}
+
+/** Keep user-provided names on separate, quoted lines outside the subject and links. */
+export function invitationMail(
+  space: string,
+  inviter: string,
+  origin: string,
+  unsubscribe: string,
+) {
+  const quote = (value: string) => `"${escape(value.replace(/[\p{C}\p{Z}]+/gu, " "))}"`;
+
+  return {
+    subject: "Invitation to Sidebar",
+    text: `You have a workspace invitation. If you weren’t expecting it, you can ignore this email.
+
+Sidebar didn’t write these names. The inviter chose them.
+Workspace: ${quote(space)}
+Inviter: ${quote(inviter)}
+
+To review the invitation, sign in within seven days at ${origin}/pilot
+
+Unsubscribe from invitations and sign-in codes:
+${unsubscribe}`,
+  };
 }
 
 export function connectionMail(address: string, space: string, name: string, origin: string) {
@@ -209,7 +255,7 @@ export function settingsPage(
     <p>${rooms.map((room) => "#" + room).join(" · ")}</p></section>
     <section><details><summary>Create another workspace</summary>
     <form method="post"><label>Workspace name<input name="create" required pattern="${namePattern}"></label><button>Create workspace</button></form></details></section>
-    <small>Workspace limits · ${limits.members} members, ${limits.channels} channels, ${limits.grants} agent grants, ${limits.actionsPerMinute} requests per minute, ${limits.storage / 1024 / 1024} MiB storage. The installation allows ${limits.codesPerDay} verification emails daily.</small>
+    <small>Workspace limits · ${limits.members} members, ${limits.channels} channels, ${limits.grants} agent grants, ${limits.actionsPerMinute} requests per minute, ${limits.storage / 1024 / 1024} MiB storage. Each owner can send ${limits.invitationsPerDay} invitations a day across all workspaces. The installation reserves ${limits.memberCodesPerDay} daily sign-in codes for members and invitees and allows ${limits.signupCodesPerDay} for new signups.</small>
     <section><details><summary>Delete this workspace</summary>
     <form method="post" action="/pilot/settings?workspace=${current.space}">
       <p>This permanently deletes all conversations, channels, invitations and agent access for everyone in ${current.space}.</p>

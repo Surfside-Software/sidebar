@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Redacted, Schema } from "effect";
 import { Email, TestEmail } from "./directory.ts";
 import { Name } from "./inbox.ts";
 import { hosted, Signup } from "./hosting.ts";
@@ -7,6 +7,8 @@ const Config = Schema.Struct({
   APP_STAGE: Schema.Literals(["development", "staging", "production", "standalone"]),
   PILOT_SECRET: Schema.String.check(Schema.isMinLength(32)),
   SIDEBAR_OWNER: Email,
+  SIDEBAR_TURNSTILE_SITE_KEY: Schema.optionalKey(Schema.String),
+  SIDEBAR_TURNSTILE_SECRET: Schema.optionalKey(Schema.String),
   SIDEBAR_SIGNUP: Schema.optionalKey(Signup),
   SIDEBAR_HANDLE: Name,
   SIDEBAR_ORIGIN: Schema.String,
@@ -28,6 +30,7 @@ export interface Installation {
   readonly signup: typeof Signup.Type;
   readonly handle: string;
   readonly secret: string;
+  readonly turnstile: { siteKey: string; secret: Redacted.Redacted<string> } | undefined;
   readonly send: (
     email: string,
     content: { subject: string; text: string },
@@ -43,6 +46,10 @@ export function installation(env: Bindings, url: URL): Installation | undefined 
   const mailbox = env.MAILBOX;
   const mail = env.MAIL;
   const from = env.SIDEBAR_FROM;
+  const siteKey = env.SIDEBAR_TURNSTILE_SITE_KEY;
+  const secret = env.SIDEBAR_TURNSTILE_SECRET;
+
+  if (Boolean(siteKey) !== Boolean(secret)) return;
 
   if (local) {
     if (
@@ -86,6 +93,7 @@ export function installation(env: Bindings, url: URL): Installation | undefined 
     signup: env.SIDEBAR_SIGNUP ?? "invite",
     handle: env.SIDEBAR_HANDLE,
     secret: env.PILOT_SECRET,
+    turnstile: siteKey && secret ? { siteKey, secret: Redacted.make(secret) } : undefined,
     async send(email, content, code) {
       if (local && mailbox && Schema.is(TestEmail)(email)) {
         const suffix = content.subject === "Invitation to Sidebar" ? ".invite" : ".connection";
