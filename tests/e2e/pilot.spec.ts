@@ -1,4 +1,5 @@
-import { pilotAuth } from "../../src/auth.ts";
+import { betterAuth } from "better-auth";
+import { authOptions } from "../../src/auth.ts";
 import { Directory } from "../../src/directory.ts";
 import { startRuntime } from "../../scripts/runtime.ts";
 import { spawn } from "node:child_process";
@@ -40,6 +41,21 @@ async function authorize(
           .getByLabel("One-time code")
           .fill(await readFile(".local/test-mail/" + member, "utf8"));
         await page.getByRole("button", { name: "Sign in" }).click();
+      }
+
+      const offer = page
+        .locator("section")
+        .filter({ hasText: "invited you to join " + workspace + " as" });
+
+      if (await offer.count()) {
+        await expect(offer).toContainText("@avery");
+        expect((await page.request.get("/pilot/workspace?workspace=" + workspace)).status()).toBe(
+          403,
+        );
+        await expect(
+          page.locator('select[name="workspace"] option', { hasText: workspace }),
+        ).toHaveCount(0);
+        await offer.getByRole("button", { name: "Accept" }).click();
       }
 
       if (await page.getByLabel("Workspace").count())
@@ -747,6 +763,8 @@ test("deletion protects shared workspaces, anonymizes posts and retires grants b
       connections: [],
       people: ["@avery"],
     });
+    await remove(workspace);
+    await expect(page.getByRole("heading", { name: "Workspace · pilot" })).toBeVisible();
   } finally {
     await guest.close();
 
@@ -763,8 +781,8 @@ test("account deletion removes empty workspaces, all sessions and the Better Aut
   const { local, identity } = await startRuntime({
     stage: "development",
     keys: "{}",
-    owner: "avery@sidebar.test",
-    handle: "avery",
+    owner: email,
+    handle: "departing",
     secret,
     origin,
     mailbox: {
@@ -783,9 +801,11 @@ test("account deletion removes empty workspaces, all sessions and the Better Aut
     const signIn = async () => {
       let otp = "";
 
-      const auth = pilotAuth(identity, origin, secret, async (_, code) => {
-        otp = code;
-      });
+      const auth = betterAuth(
+        authOptions(identity, origin, secret, async (_, code) => {
+          otp = code;
+        }),
+      );
 
       await auth.api.sendVerificationOTP({ body: { email, type: "sign-in" } });
 
@@ -838,11 +858,84 @@ test("account deletion removes empty workspaces, all sessions and the Better Aut
       { event: "account deleted", actor: first.id, at: expect.any(Number) },
     ]);
 
+    const retry = await local.dispatchFetch(origin + "/connect", {
+      method: "POST",
+      headers: { origin, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ email }).toString(),
+    });
+
+    expect(await retry.text()).toContain("Use a pilot invitation address.");
+
     const fresh = await signIn();
     expect(fresh.id).not.toBe(first.id);
     expect(await directory.available(email)).toEqual([]);
     expect((await snapshot(fresh.cookie)).status).toBe(403);
   } finally {
     await local.dispose();
+  }
+});
+
+test("a verified invitee can decline one workspace and accept another independently", async ({
+  page,
+  browser,
+}) => {
+  const guest = await browser.newPage();
+  const name = "guest-" + crypto.randomUUID().slice(0, 8);
+  const workspace = "team-" + crypto.randomUUID().slice(0, 8);
+
+  async function signIn(view: Page, handle: string) {
+    await view.goto("/pilot");
+    await view.getByLabel("Email").fill(handle + "@sidebar.test");
+    await view.getByRole("button", { name: "Get code" }).click();
+    await view
+      .getByLabel("One-time code")
+      .fill(await readFile(".local/test-mail/" + handle, "utf8"));
+    await view.getByRole("button", { name: "Sign in" }).click();
+  }
+
+  try {
+    await signIn(page, "avery");
+    const headers = { origin: new URL(page.url()).origin };
+
+    const manage = (space: string, form: Record<string, string>) =>
+      page.request.post("/pilot/settings?workspace=" + space, { headers, form, maxRedirects: 0 });
+
+    expect((await manage("pilot", { create: workspace })).status()).toBe(303);
+
+    for (const space of ["pilot", workspace]) {
+      expect((await manage(space, { email: name + "@sidebar.test", handle: name })).status()).toBe(
+        303,
+      );
+    }
+
+    await signIn(guest, name);
+    await expect(guest.getByRole("heading")).toHaveText("Workspace invitations");
+    await expect(
+      guest.getByText("@avery invited you to join pilot as @" + name + "."),
+    ).toBeVisible();
+
+    const access = async (space: string) =>
+      (await guest.request.get("/pilot/workspace?workspace=" + space)).status();
+
+    expect(await access("pilot")).toBe(403);
+    expect(await access(workspace)).toBe(403);
+    await page.goto("/pilot/settings?workspace=pilot");
+    await expect(page.getByText("@" + name + " · invited")).toBeVisible();
+    await guest
+      .locator("section")
+      .filter({ hasText: "join pilot as" })
+      .getByRole("button", { name: "Decline" })
+      .click();
+    await guest.reload();
+    await expect(guest.getByRole("button", { name: "Accept" })).toHaveCount(1);
+    await expect(guest.getByText("join pilot as", { exact: false })).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByText("@" + name + " · invited")).toHaveCount(0);
+    await guest.getByRole("button", { name: "Accept" }).click();
+    await guest.waitForURL("**/?pilot&workspace=" + workspace);
+    expect(await access(workspace)).toBe(200);
+    expect(await access("pilot")).toBe(403);
+  } finally {
+    await guest.close();
   }
 });

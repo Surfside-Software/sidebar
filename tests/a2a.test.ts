@@ -46,6 +46,7 @@ function workspace() {
 
     if (
       !Operation.guards.Ask(operation) &&
+      !Operation.guards.Comment(operation) &&
       !Operation.guards.Read(operation) &&
       !Operation.guards.Resolve(operation) &&
       !Operation.guards.Claim(operation) &&
@@ -228,8 +229,9 @@ describe("A2A malformed input", () => {
     ["data part", question({ parts: [{ data: { a: 1 } }] }), -32005],
     ["HTML text", question({ parts: [{ text: "<b>a</b>", mediaType: "text/html" }] }), -32005],
     ["unknown channel name", question({ metadata: { channel: "Not A Channel" } }), -32602],
-    ["follow-up task", question({ taskId: "t1" }), -32004],
-    ["client context", question({ contextId: "c1" }), -32004],
+    ["unknown task", question({ taskId: "t1" }), -32001],
+    ["unknown context", question({ contextId: "c1" }), -32001],
+    ["mismatched IDs", question({ taskId: "t1", contextId: "t2" }), -32602],
     [
       "blocking send",
       { message: question().message, configuration: { returnImmediately: false } },
@@ -296,6 +298,40 @@ describe("A2A private questions", () => {
     expect(threads.has(decodeSent(sent.result).task.id)).toBe(true);
   });
 
+  it("appends each follow-up once to the original thread by task or context", async () => {
+    const { run, threads } = workspace();
+    const { id } = decodeSent((await call(run, "SendMessage", question())).result).task;
+    const follow = question({ taskId: id, messageId: "m-2", parts: [{ text: "Check the log." }] });
+    const sent = await call(run, "SendMessage", follow);
+    expect(decodeSent(sent.result).task.id).toBe(id);
+    expect((await call(run, "SendMessage", follow)).result).toEqual(sent.result);
+    const next = question({ contextId: id, messageId: "m-3", parts: [{ text: "Row 18." }] });
+    expect(decodeSent((await call(run, "SendMessage", next)).result).task.id).toBe(id);
+    expect(threads.size).toBe(1);
+    expect(threads.get(id)?.comments).toMatchObject([
+      { author: asker, body: "Check the log." },
+      { author: asker, body: "Row 18." },
+    ]);
+    expect((await call(run, "GetTask", { id, historyLength: 1 })).result).toMatchObject({
+      history: [{ role: "ROLE_USER", parts: [{ text: "Row 18." }] }],
+    });
+  });
+
+  it("refuses follow-ups from other agents and on closed questions", async () => {
+    const { run, act, threads } = workspace();
+    const { id } = decodeSent((await call(run, "SendMessage", question())).result).task;
+    const follow = question({ taskId: id, contextId: id, messageId: "m-2" });
+
+    for (const client of ["@casey/peer", "@avery/other", "@sam/other"] as const) {
+      const other: Run = async (operation) => act(client, operation);
+      expect((await call(other, "SendMessage", follow)).error?.code).toBe(-32001);
+    }
+
+    await call(run, "CancelTask", { id });
+    expect((await call(run, "SendMessage", follow)).error?.code).toBe(-32004);
+    expect(threads.get(id)?.comments).toBeUndefined();
+  });
+
   it("honors a valid channel and refuses an unavailable agent or itself", async () => {
     const { run, threads } = workspace();
     const sent = await call(run, "SendMessage", question({ metadata: { channel: "general" } }));
@@ -360,10 +396,20 @@ describe("A2A private questions", () => {
       }),
     );
 
+    const answered = decodeTask((await call(run, "GetTask", { id: next })).result);
+    expect(answered.status.state).toBe("TASK_STATE_WORKING");
+    expect(answered.artifacts).toHaveLength(1);
+    expect(JSON.stringify(answered.artifacts)).toContain("Row 18 lists revision C.");
+
+    const answerId = answered.artifacts[0]?.artifactId ?? "";
+    act(
+      asker,
+      Operation.cases.Resolve.make({ id: next, requestId: "a", action: "accept", answerId }),
+    );
     const done = decodeTask((await call(run, "GetTask", { id: next })).result);
     expect(done.status.state).toBe("TASK_STATE_COMPLETED");
-    expect(done.artifacts).toHaveLength(1);
-    expect(JSON.stringify(done.artifacts)).toContain("Row 18 lists revision C.");
+    const follow = question({ taskId: next, messageId: "m-3" });
+    expect((await call(run, "SendMessage", follow)).error?.code).toBe(-32004);
   });
 
   it("hides tasks the caller did not ask this agent", async () => {
@@ -389,7 +435,7 @@ describe("A2A private questions", () => {
       });
   });
 
-  it("cancels an unanswered question once and refuses a completed task", async () => {
+  it("cancels an unanswered question once and refuses an open task with a reply", async () => {
     const { run, threads } = workspace();
     const { id } = decodeSent((await call(run, "SendMessage", question())).result).task;
 
@@ -490,7 +536,9 @@ describe("A2A task projection", () => {
     expect(projected.status.timestamp).toBe(new Date(3_000).toISOString());
   });
 
-  it("marks a closed question without replies as canceled", () => {
+  it("distinguishes closed questions with and without replies", () => {
+    const replies = [{ id: "r1", author: target, time: 2_000, body: "C" }];
+    expect(task({ ...base, closed: true, replies }).status.state).toBe("TASK_STATE_COMPLETED");
     expect(task({ ...base, closed: true }).status.state).toBe("TASK_STATE_CANCELED");
     expect(task(base).status.state).toBe("TASK_STATE_SUBMITTED");
     expect(task(base).history).toHaveLength(1);

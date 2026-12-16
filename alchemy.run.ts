@@ -2,7 +2,7 @@ import * as Alchemy from "alchemy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Config, Effect, Layer, Redacted } from "effect";
 import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
-import { hosted, workerRoutes, type HostedStage } from "./src/hosting.ts";
+import { hosted, Signup, workerRoutes, type HostedStage } from "./src/hosting.ts";
 
 /** One hosted installation. Never publish the demo, a development URL or previews. */
 const site = (stage: HostedStage) => {
@@ -13,18 +13,25 @@ const site = (stage: HostedStage) => {
     main: "src/worker.ts",
     domain:
       stage === "production"
-        ? { name: domain, redirects: ["sidebar.run", "www.sidebar.run"] }
+        ? { name: domain, aliases: [hosted.production.alias], redirects: ["www.sidebar.run"] }
         : domain,
     workersDev: { enabled: false, previewsEnabled: false },
-    assets: { runWorkerFirst: workerRoutes },
+    assets: { runWorkerFirst: stage === "production" || workerRoutes },
     env: {
       IDENTITY: Cloudflare.D1.Database("Identity", { migrations: "./migrations" }),
       WORKSPACES: Cloudflare.DurableObject("Workspace"),
       MAIL: Cloudflare.Email.SendEmail("MAIL", { allowedSenderAddresses: [from] }),
       APP_STAGE: Alchemy.Stage,
+      SIDEBAR_SIGNUP:
+        stage === "production"
+          ? Config.schema(Signup, "SIDEBAR_SIGNUP").pipe(Config.withDefault(hosted[stage].signup))
+          : hosted[stage].signup,
       SIDEBAR_OWNER: Config.Redacted("SIDEBAR_OWNER"),
       SIDEBAR_HANDLE: Config.String("SIDEBAR_HANDLE").pipe(Config.withDefault("owner")),
       SIDEBAR_FROM: from,
+      SIDEBAR_OAUTH_REDIRECT_HOSTS: Config.String("SIDEBAR_OAUTH_REDIRECT_HOSTS").pipe(
+        Config.withDefault(""),
+      ),
       SIDEBAR_WEBHOOK_URLS: Config.Redacted("SIDEBAR_WEBHOOK_URLS").pipe(
         Config.withDefault(Redacted.make("")),
       ),

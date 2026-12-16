@@ -13,7 +13,9 @@ services:
     environment:
       SIDEBAR_ORIGIN: ${SIDEBAR_ORIGIN:?Set the public HTTPS origin}
       SIDEBAR_OWNER: ${SIDEBAR_OWNER:?Set the initial owner's email}
+      SIDEBAR_SIGNUP: ${SIDEBAR_SIGNUP:-invite}
       SIDEBAR_HANDLE: ${SIDEBAR_HANDLE:-owner}
+      SIDEBAR_OAUTH_REDIRECT_HOSTS: ${SIDEBAR_OAUTH_REDIRECT_HOSTS:-}
       SIDEBAR_SECRET: ${SIDEBAR_SECRET:?Set a random, persistent signing secret}
       SIDEBAR_WEBHOOK_URLS: ${SIDEBAR_WEBHOOK_URLS:-}
       SIDEBAR_FROM: ${SIDEBAR_FROM:?Set a verified sending address}

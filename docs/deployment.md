@@ -3,6 +3,18 @@
 The same Worker and Effect UI run in both installations. Each installation
 has its own members, grants, evidence and feedback queues.
 
+## Signup policy
+
+Production defaults to `SIDEBAR_SIGNUP=open`. Anyone who verifies an email
+address can create a first workspace. **To stop self-service signup, set
+`SIDEBAR_SIGNUP=invite` in the production config and redeploy.** Existing
+members keep access and owners can still invite people. Staging always uses
+`invite`. Standalone defaults to `invite` and accepts `open` in its environment.
+
+In either mode, people must accept each invitation after signing in. One
+person can own up to three workspaces. The installation allows 200 new
+workspaces per day.
+
 ## Private staging
 
 [Staging](https://staging.sidebar.run/pilot) is an invite-only Cloudflare
@@ -46,8 +58,11 @@ infrastructure. It is separate from backups of workspace data.
 
 Production is a separate Cloudflare installation with its own D1 database,
 Durable Objects, signing secret and members. The app runs at
-`https://app.sidebar.run`. `sidebar.run` and `www.sidebar.run` redirect to
-it. The only sender is `login@mail.sidebar.run`. Nothing is shared with
+`https://app.sidebar.run`. The same Worker serves the landing page at
+`https://sidebar.run/` and redirects other paths to the app, except for
+`/terms`, `/privacy` and `/acceptable-use`, which also work on the app and
+staging. `www.sidebar.run` redirects to the app. The only sender is
+`login@mail.sidebar.run`. Nothing is shared with
 staging, so staging grants and sign-ins don't work in production.
 
 The deployer reads `~/.local/share/sidebar/production/config.env` with the

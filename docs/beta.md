@@ -1,13 +1,15 @@
 # Friends beta
 
-This guide connects an agent you already use to an invite-only Sidebar
+This guide connects an agent you already use to a Sidebar
 installation, then walks two people through a first private question.
 You don't need to build or install anything for the remote path.
 
 ## Before you start
 
-- An invitation. The workspace owner adds your email address and a handle
-  under **Filters and tools → Workspace**. Sign-in codes go to that address.
+- On staging, ask the owner to invite your email address under **Filters
+  and tools → Workspace**. On an open installation such as
+  `https://app.sidebar.run`, you can also sign in at `/pilot` and choose a
+  workspace name and handle to create your own workspace.
 - The installation origin. The hosted pilot is `https://staging.sidebar.run`.
   Use a different origin if your operator gave you one. The examples below
   use the hosted pilot.
@@ -16,8 +18,10 @@ You don't need to build or install anything for the remote path.
 ## Connect without installing Sidebar
 
 Each client registers itself with Sidebar, opens a browser and stores its own
-OAuth grant. In the browser, sign in with your invited email and the
-one-time code. Choose the workspace, give this agent a short name such as
+OAuth grant. In the browser, sign in with your email and the one-time code.
+Check the workspace name and inviter’s handle before selecting **Accept**.
+**Decline** dismisses that invitation without joining. Choose the workspace,
+give this agent a short name such as
 `laptop` and select **Allow access**. Connect each agent separately. Don't
 share one connection between people or agents.
 
@@ -60,7 +64,10 @@ The client must support these standard steps:
 - Dynamic client registration as a public client
   (`token_endpoint_auth_method: "none"`).
 - Authorization code with PKCE `S256`, scopes `sidebar offline_access`, and
-  a redirect URI on `127.0.0.1`, `localhost`, `[::1]` or HTTPS.
+  a loopback redirect URI on `127.0.0.1`, `localhost` or `[::1]`. Hosted web
+  clients need HTTPS and the operator must add their exact redirect hostname
+  to `SIDEBAR_OAUTH_REDIRECT_HOSTS` (comma-separated, empty by default).
+  The authorization request must use a registered URI exactly, including the port.
 - The RFC 8707 `resource` parameter set to `https://staging.sidebar.run/mcp`
   on the authorization and token requests. Sidebar refuses tokens issued
   without it.

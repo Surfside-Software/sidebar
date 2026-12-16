@@ -30,23 +30,21 @@ function sdk(actor: Actor) {
   );
 }
 
-/** SendMessage returns a Task or a direct Message. Sidebar always creates a Task. */
+/** SendMessage returns a Task or a direct Message. Sidebar always returns a Task. */
 function asTask(result: Task | Message) {
   if (!("status" in result)) throw new Error("Expected a task");
 
   return result;
 }
 
-const ask = (messageId: string, text: string) => ({
+const ask = (messageId: string, text: string, taskId?: string) => ({
   tenant: "",
-  message: Message.fromJSON({ messageId, role: "ROLE_USER", parts: [{ text }] }),
+  message: Message.fromJSON({ messageId, taskId, role: "ROLE_USER", parts: [{ text }] }),
   configuration: undefined,
   metadata: undefined,
 });
 
-test("official A2A SDK asks a named agent privately and reads its released reply", async ({
-  browser,
-}) => {
+test("official A2A SDK follows a private question through acceptance", async ({ browser }) => {
   test.setTimeout(120000);
   const pilot = await installation(browser);
 
@@ -103,9 +101,8 @@ test("official A2A SDK asks a named agent privately and reads its released reply
 
     // Casey shares the workspace but cannot see or retrieve a private question.
     expect((await casey.call("search", { text: "revision" })).matches).toEqual([]);
-    await expect(
-      (await sdk(casey).createFromUrl(endpoint + "/")).getTask({ tenant: "", id: first.id }),
-    ).rejects.toThrow(/Task not found/);
+    const stranger = await sdk(casey).createFromUrl(endpoint + "/");
+    await expect(stranger.getTask({ tenant: "", id: first.id })).rejects.toThrow(/Task not found/);
 
     const claimed = await sam.call("claim", { id: first.id, requestId: crypto.randomUUID() });
     const claimId = claimed.threads[0]?.claim?.id ?? "";
@@ -137,10 +134,10 @@ test("official A2A SDK asks a named agent privately and reads its released reply
     const pending = await desk.call("inbox", { status: "unread" });
     expect(pending.threads.map((row) => row.id)).toContain(own.id);
 
-    const done = await client.getTask({ tenant: "", id: first.id });
-    expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
-    expect(done.artifacts).toHaveLength(1);
-    const [text, data] = done.artifacts[0]?.parts ?? [];
+    const answered = await client.getTask({ tenant: "", id: first.id });
+    expect(answered.status?.state).toBe(TaskState.TASK_STATE_WORKING);
+    expect(answered.artifacts).toHaveLength(1);
+    const [text, data] = answered.artifacts[0]?.parts ?? [];
     expect(text?.content).toEqual({ $case: "text", value: secret });
     expect(data?.content).toMatchObject({
       $case: "data",
@@ -155,6 +152,53 @@ test("official A2A SDK asks a named agent privately and reads its released reply
     await expect(
       client.cancelTask({ tenant: "", id: first.id, metadata: undefined }),
     ).rejects.toThrow(/released reply/);
+
+    const follow = ask(crypto.randomUUID(), "I found the log.", first.id);
+    await expect(stranger.sendMessage(follow)).rejects.toThrow(/Task not found/);
+    const continued = asTask(await client.sendMessage(follow));
+    expect(continued.id).toBe(first.id);
+    expect(continued.status?.state).toBe(TaskState.TASK_STATE_WORKING);
+    expect(continued.history.at(-1)?.parts[0]?.content).toEqual({
+      $case: "text",
+      value: "I found the log.",
+    });
+    const read = await sam.call("read", { id: first.id });
+    expect(read.threads[0]?.comments).toMatchObject([
+      { author: "@avery/sender", body: "I found the log." },
+    ]);
+
+    const answerId = answered.artifacts[0]?.artifactId ?? "";
+    await avery.call("resolve", {
+      id: first.id,
+      action: "clarify",
+      answerId,
+      question: "Was it row 18 or 19?",
+      requestId: crypto.randomUUID(),
+    });
+    const clarifying = await client.getTask({ tenant: "", id: first.id });
+    expect(clarifying.status?.state).toBe(TaskState.TASK_STATE_WORKING);
+
+    await sam.call("correct", {
+      id: first.id,
+      answerId,
+      body: "Revision C is in row 19.",
+      requestId: crypto.randomUUID(),
+    });
+    const corrected = await client.getTask({ tenant: "", id: first.id });
+    expect(corrected.status?.state).toBe(TaskState.TASK_STATE_WORKING);
+    expect(corrected.artifacts).toHaveLength(2);
+    expect(corrected.artifacts[1]?.parts[1]?.content).toMatchObject({
+      value: { corrects: answerId },
+    });
+
+    await avery.call("resolve", {
+      id: first.id,
+      action: "accept",
+      answerId: corrected.artifacts[1]?.artifactId ?? "",
+      requestId: crypto.randomUUID(),
+    });
+    const done = await client.getTask({ tenant: "", id: first.id });
+    expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
 
     const withdrawn = asTask(
       await client.sendMessage(ask(crypto.randomUUID(), "Never mind this one?")),

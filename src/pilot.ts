@@ -12,7 +12,16 @@ import { operations } from "./operations.ts";
 import { WakeAction } from "./wake.ts";
 import { httpMcp } from "./http-mcp.ts";
 import { Name, Id } from "./inbox.ts";
-import { accountPage, login, codePage, settingsPage, consentPage, page } from "./account-pages.ts";
+import {
+  accountPage,
+  connectionMail,
+  login,
+  workspacePage,
+  codePage,
+  settingsPage,
+  consentPage,
+  page,
+} from "./account-pages.ts";
 import {
   DeletionPlan,
   Directory,
@@ -59,6 +68,12 @@ const apiPaths = new Set([
 const OTP = Schema.String.check(Schema.isPattern(/^[0-9]{6}$/));
 const hour = 3600_000;
 
+const creationError = {
+  "owner-limit": `You can own up to ${limits.ownedWorkspaces} workspaces.`,
+  "daily-limit": `This installation has reached its daily limit of ${limits.workspacesPerDay} new workspaces. Try again tomorrow.`,
+  unavailable: "Choose another workspace name.",
+};
+
 function emailInput(value: FormDataEntryValue | null) {
   if (!Schema.is(Schema.String)(value)) return;
   const email = value.trim().toLowerCase();
@@ -78,7 +93,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
   const { origin, local, secret } = config;
   const db = new Directory(env.IDENTITY);
 
-  const auth = pilotAuth(env.IDENTITY, origin, secret, (email, code) =>
+  const auth = pilotAuth(env.IDENTITY, config, (email, code) =>
     config.send(
       email,
       {
@@ -141,8 +156,10 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     return oauthProviderAuthServerMetadata(auth)(request);
 
   if (apiPaths.has(pathname)) {
-    if (pathname.endsWith("/register") && !(await db.allow("registration", local ? 300 : 60, hour)))
-      return bad(429);
+    if (pathname.endsWith("/register")) {
+      if (!(await db.allow("registration", local ? 300 : 60, hour))) return bad(429);
+      await db.expireRegistrations();
+    }
 
     return auth.handler(request);
   }
@@ -181,7 +198,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
         operation,
       } as const;
 
-      return a2a && Operation.guards.Read(operation)
+      return a2a && (Operation.guards.Read(operation) || Operation.guards.Comment(operation))
         ? member({ ...input, taskRecipient: a2a.address })
         : member(input);
     };
@@ -297,17 +314,21 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     return bad();
 
   if (pathname === "/connect") {
-    if (!post) return searchParams.has("code") && !oauth ? codePage(local, "") : login(local);
+    const signIn = (error = "") => login(local, config.signup, error);
+
+    if (!post) return searchParams.has("code") && !oauth ? codePage(local, "") : signIn();
     const form = await request.formData();
     const email = emailInput(form.get("email"));
 
-    if (!email) return login(local, "Enter a valid email address.");
+    if (!email) return signIn("Enter a valid email address.");
 
     if (email === config.owner) await db.initialize(config.owner, config.handle);
-    const memberships = await db.available(email);
 
-    if (!memberships.length || (local && !Schema.is(TestEmail)(email)))
-      return local ? login(true, "Use a pilot invitation address.") : codePage(false, email);
+    if (
+      local !== Schema.is(TestEmail)(email) ||
+      (config.signup === "invite" && !(await db.available(email)).length)
+    )
+      return local ? signIn("Use a pilot invitation address.") : codePage(false, email);
     const otp = form.get("otp");
 
     if (otp === null) {
@@ -315,7 +336,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
         !(await db.allow("code:" + email, local ? 50 : 5, hour)) ||
         !(await db.allow("mail", limits.codesPerDay, 24 * hour))
       )
-        return login(local, "The sign-in limit was reached. Try again later.");
+        return signIn("The sign-in limit was reached. Try again later.");
 
       const sent = await auth.api
         .sendVerificationOTP({ body: { email, type: "sign-in" } })
@@ -323,7 +344,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
       return sent?.success
         ? codePage(local, email)
-        : login(local, "Couldn’t issue a code. Try again later.");
+        : signIn("Couldn’t issue a code. Try again later.");
     }
 
     if (!Schema.is(OTP)(otp) || !(await db.allow("verify:" + email, local ? 100 : 10, 10 * 60_000)))
@@ -353,7 +374,40 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     return pathname === "/pilot/workspace" ? bad(401) : redirect("/connect" + search);
 
   const email = session.user.email;
-  const memberships = await db.enter(email);
+  const entries = await db.available(email);
+  const memberships = entries.filter((item) => item.state === "active");
+  const invitations = entries.filter((item) => item.state === "invited");
+  const canCreate = config.signup === "open" && !memberships.length;
+
+  if (pathname === "/consent" && !(await verifyOAuthQueryParams(query, secret))) return bad();
+
+  const form =
+    post && (pathname === "/pilot" || pathname === "/consent")
+      ? await request.formData()
+      : undefined;
+
+  const resume = (space?: string) => {
+    if (pathname === "/consent") return redirect(pathname + search);
+
+    if (space && space === selected) return redirect("/pilot" + search);
+
+    return redirect(space ? "/pilot?workspace=" + space : "/pilot");
+  };
+
+  if (form?.has("invitation")) {
+    const invitation = invitations.find(
+      (item) =>
+        item.space === form.get("invitation") && String(item.updated) === form.get("issued"),
+    );
+
+    const reply = form.get("reply");
+
+    if (!invitation || (reply !== "accept" && reply !== "decline")) return bad();
+
+    if (!(await db.respond(email, invitation, reply))) return bad(409);
+
+    return resume(reply === "accept" ? invitation.space : undefined);
+  }
 
   // The loopback client returns to /pilot after consent. A short-lived hint selects
   // the approved workspace only for that navigation. API access stays pinned to the tab.
@@ -366,6 +420,29 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     ? memberships.find((item) => item.space === selected)
     : (memberships.find((item) => item.space === hint) ?? memberships[0]);
 
+  if (pathname === "/pilot" || pathname === "/consent") {
+    const choose = (error = "") => workspacePage(memberships, invitations, canCreate, error);
+
+    if (form?.has("create")) {
+      if (!canCreate) return bad(403);
+      const create = form.get("create");
+      const handle = form.get("handle");
+
+      if (!Schema.is(WorkspaceName)(create) || !Schema.is(Name)(handle))
+        return choose("Check your workspace name and handle.");
+
+      const result = await db.create(email, create, "@" + handle);
+
+      return result === "created" ? resume(create) : choose(creationError[result]);
+    }
+
+    if (
+      canCreate ||
+      (invitations.length && (!membership || (pathname === "/pilot" && !selected && !hint)))
+    )
+      return choose();
+  }
+
   const settings = async (error = "") =>
     membership
       ? settingsPage(
@@ -374,6 +451,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
           await db.members(membership),
           (await db.roster(membership.space)).channels,
           error,
+          invitations.length,
         )
       : accountPage(error);
 
@@ -500,10 +578,13 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     const invite = emailInput(form.get("email"));
     const done = () => redirect("/pilot/settings?workspace=" + space);
 
-    if (Schema.is(WorkspaceName)(create))
-      return (await db.create(membership, email, create))
+    if (Schema.is(WorkspaceName)(create)) {
+      const result = await db.create(email, create, owner);
+
+      return result === "created"
         ? redirect("/pilot/settings?workspace=" + create)
-        : settings("Choose another workspace name.");
+        : settings(creationError[result]);
+    }
 
     if (Schema.is(Name)(channel))
       return (await db.channel(membership, channel))
@@ -553,15 +634,15 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     return settings("Check the name and address and try again.");
   }
 
-  if (pathname !== "/consent" || !(await verifyOAuthQueryParams(query, secret))) return bad();
+  if (pathname !== "/consent") return bad();
   const clientId = searchParams.get("client_id");
   const callback = searchParams.get("redirect_uri");
 
   if (!clientId || !callback) return bad();
-  const consent = (error = "") => consentPage(memberships, new URL(callback).origin, error);
 
-  if (!post) return consent();
-  const form = await request.formData();
+  const consent = (error = "") => consentPage(memberships, new URL(callback), error, invitations);
+
+  if (!form) return consent();
   const accept = form.get("decision") === "allow";
   const alias = form.get("alias");
   const chosen = memberships.find((row) => row.space === form.get("workspace"));
@@ -572,6 +653,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
   if (accept) {
     if (!Schema.is(Name)(alias)) return consent("Choose a short lowercase name.");
+    await db.expireRegistrations();
     const check = await member({ kind: "check", owner: chosen.address, clientId, address });
 
     if (!check.ok)
@@ -592,6 +674,10 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
     if (!result.ok)
       return consent("Couldn’t link this agent. Restart authorization from your client.");
+
+    // The grant is committed. A mail outage must not strand the connected agent.
+    const name = await db.clientName(clientId);
+    await config.send(email, connectionMail(address, chosen.space, name, origin)).catch(() => null);
 
     return redirect(
       response.url,

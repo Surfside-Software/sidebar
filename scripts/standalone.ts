@@ -31,9 +31,11 @@ export async function standalone(
     origin: config.SIDEBAR_ORIGIN,
     owner: config.SIDEBAR_OWNER,
     handle: config.SIDEBAR_HANDLE,
+    signup: config.SIDEBAR_SIGNUP ?? "invite",
     from: config.SIDEBAR_FROM,
     secret: config.SIDEBAR_SECRET,
     webhookUrls: config.SIDEBAR_WEBHOOK_URLS ?? "",
+    oauthRedirectHosts: config.SIDEBAR_OAUTH_REDIRECT_HOSTS ?? "",
     mailbox: {
       type: "fetcher",
       async handler(request) {
@@ -94,7 +96,9 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const port = container ? 8787 : Number(process.argv[3]);
 
   if (Option.isNone(config) || !data || !Number.isInteger(port) || port < 1 || port > 65535) {
-    console.error("Check the Sidebar origin, owner, handle, signing secret and email settings.");
+    console.error(
+      "Check the Sidebar origin, owner, handle, signup mode, signing secret and email settings.",
+    );
     process.exitCode = 1;
   } else {
     await standalone(config.value, data, port, container ? "0.0.0.0" : "127.0.0.1")
