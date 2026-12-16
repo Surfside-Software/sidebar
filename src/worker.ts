@@ -1,6 +1,8 @@
-import { limits, WorkspaceName } from "./directory.ts";
+import { limits } from "./directory.ts";
+import { ThreadStore } from "./thread-store.ts";
+import { liveClients, wakeHistory } from "./wake-history.ts";
 import { WakeStore } from "./wake-store.ts";
-import { WakeAction, WakeReview, wakeInfo } from "./wake.ts";
+import { wakeInfo } from "./wake.ts";
 import { EventStore } from "./event-store.ts";
 import { EventOperation } from "./events.ts";
 import { HookStore } from "./hook-store.ts";
@@ -15,8 +17,6 @@ import {
   Operation,
   defaults,
   Preferences,
-  Review,
-  Resolution,
   SetAccess,
   type AgentResult,
   type Notice,
@@ -37,93 +37,13 @@ import {
   visibleTo,
 } from "./exchange.ts";
 import { findMatch, matchesStatus } from "./find.ts";
-import {
-  channels as defaultChannels,
-  clients,
-  Change,
-  Address,
-  Channel,
-  Id,
-  Person,
-  Thread,
-  type Client,
-} from "./inbox.ts";
+import { channels as defaultChannels, clients, Change, Address, Thread, Client } from "./inbox.ts";
 import { installation } from "./installation.ts";
+import { parseMember, type MemberContext, type MemberRequest } from "./member-request.ts";
 import { pilot } from "./pilot.ts";
 import { isSample, sampleThreads } from "./sample.ts";
 import { DirectoryAgentView, OwnAgentView, ViewerSnapshot } from "./view.ts";
 
-const Context = Schema.Struct({
-  space: WorkspaceName,
-  address: Person,
-  admin: Schema.Boolean,
-  people: Schema.Array(Person),
-  channels: Schema.Array(Channel),
-  origin: Schema.String,
-});
-
-const MemberRequest = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("remove"), owner: Person, target: Person }),
-  Schema.Struct({
-    kind: Schema.Literal("check"),
-    owner: Person,
-    clientId: Schema.String,
-    address: Address,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("grant"),
-    owner: Address,
-    clientId: Schema.String,
-    address: Address,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("browser"),
-    owner: Address,
-    revoke: Schema.optionalKey(Address),
-    wake: Schema.optionalKey(WakeReview),
-    review: Schema.optionalKey(Review),
-    resolve: Schema.optionalKey(Resolution),
-    triage: Schema.optionalKey(Triage),
-    feedback: Schema.optionalKey(FeedbackReview),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("view"),
-    owner: Address,
-    clientId: Schema.String,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("presence"),
-    owner: Address,
-    clientId: Schema.String,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("wake"),
-    owner: Address,
-    clientId: Schema.String,
-    operation: WakeAction,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("event"),
-    owner: Address,
-    clientId: Schema.String,
-    operation: EventOperation,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("agent"),
-    owner: Address,
-    clientId: Schema.String,
-    operation: Operation,
-    taskRecipient: Schema.optionalKey(Address),
-  }),
-]);
-
-export type MemberRequest = typeof MemberRequest.Type;
-
-const parseMember = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ context: Context, input: MemberRequest })),
-);
-
-const decodeThread = Schema.decodeUnknownSync(Schema.fromJsonString(Thread));
 const parseChange = Schema.decodeUnknownOption(Schema.fromJsonString(Change));
 
 const parseOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Operation), {
@@ -133,16 +53,10 @@ const parseOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Operatio
 const parseAccess = Schema.decodeUnknownOption(Schema.fromJsonString(SetAccess));
 const parseKeys = Schema.decodeUnknownOption(Schema.fromJsonString(LocalKeys));
 const decodeConnection = Schema.decodeUnknownSync(Connection);
+const decodeClient = Schema.decodeUnknownSync(Client);
 
-const decodeProgress = Schema.decodeUnknownSync(
-  Schema.Struct({
-    thread: Id,
-    seen: Schema.Int,
-    offered: Schema.Int,
-    retryAt: Schema.Int,
-    attempts: Schema.Int,
-  }),
-);
+const receipt = (body: string) =>
+  new Response(body, { headers: { "Content-Type": "application/json" } });
 
 const denied = (message: typeof Reason.Type, status = 409) =>
   Response.json({ message }, { status });
@@ -152,6 +66,7 @@ const parsePreferences = Schema.decodeUnknownSync(Schema.fromJsonString(Preferen
 /** Separate SQLite stores for the local demo and the authenticated pilot. */
 export class Workspace extends DurableObject {
   private readonly sql = this.ctx.storage.sql;
+  private readonly store = new ThreadStore(this.sql);
   private readonly queue: FeedbackQueue;
   private readonly events: EventStore;
   private readonly wake: WakeStore;
@@ -162,12 +77,7 @@ export class Workspace extends DurableObject {
     super(ctx, env);
     this.queue = new FeedbackQueue(this.sql);
     const space = ctx.id.name ?? "demo";
-    this.wake = new WakeStore(this.sql, {
-      read: (id) => this.thread(id),
-      save: (thread) => {
-        this.save(thread);
-      },
-    });
+    this.wake = new WakeStore(this.sql, this.store);
     this.events = new EventStore(this.sql, env.PILOT_SECRET, space);
     this.hooks = new HookStore(this.sql, this.events, space, env);
     this.keys = parseKeys("LOCAL_AGENT_KEYS" in env ? env.LOCAL_AGENT_KEYS : undefined);
@@ -208,7 +118,7 @@ export class Workspace extends DurableObject {
           .exec("INSERT OR IGNORE INTO workspace_features VALUES('direct-events') RETURNING name")
           .toArray().length
       ) {
-        for (const thread of this.records().toReversed()) this.events.append(thread);
+        for (const thread of this.store.records().toReversed()) this.events.append(thread);
       }
 
       this.sql.exec("CREATE TABLE IF NOT EXISTS usage (minute INTEGER PRIMARY KEY, count INTEGER)");
@@ -217,62 +127,39 @@ export class Workspace extends DurableObject {
         ctx.id.name === "demo" &&
         this.sql.exec("SELECT id FROM threads LIMIT 1").toArray().length === 0
       ) {
-        for (const thread of sampleThreads(Date.now()).toReversed()) this.save(thread);
+        for (const thread of sampleThreads(Date.now()).toReversed()) this.store.save(thread);
       }
     });
   }
 
-  private save(thread: Thread) {
-    this.sql.exec(
-      "INSERT OR REPLACE INTO threads VALUES (?, ?)",
-      thread.id,
-      JSON.stringify(thread),
-    );
-
-    return Response.json(publicThread(thread));
-  }
-
-  private records() {
-    return this.sql
-      .exec("SELECT content FROM threads ORDER BY rowid DESC")
-      .toArray()
-      .map((row) => decodeThread(row.content));
-  }
-
   private threads(now: number) {
-    return this.records().map((thread) => publicThread(currentThread(thread, now)));
+    return this.store.records().map((thread) => publicThread(currentThread(thread, now)));
   }
 
-  private thread(id: string) {
-    const [row] = this.sql.exec("SELECT content FROM threads WHERE id = ?", id).toArray();
-
-    return row && decodeThread(row.content);
-  }
-
+  // The directory is capped at 100 grants. A stable sort keeps row order
+  // for ties without reading a second copy through SQLite's temporary sorter.
   private connections() {
     return this.sql
-      .exec("SELECT client,lastSeen,enabled FROM connections ORDER BY lastSeen DESC")
+      .exec("SELECT client,lastSeen,enabled FROM connections ORDER BY rowid")
       .toArray()
-      .map((row) => decodeConnection({ ...row, enabled: row.enabled === 1 }));
+      .map((row) => decodeConnection({ ...row, enabled: row.enabled === 1 }))
+      .sort((a, b) => b.lastSeen - a.lastSeen);
+  }
+
+  private profiles() {
+    const profiles = new Map<Client, Preferences>();
+
+    for (const row of this.sql.exec("SELECT client,settings FROM profiles")) {
+      profiles.set(decodeClient(row.client), parsePreferences(row.settings));
+    }
+
+    return profiles;
   }
 
   private preferences(client: Client) {
     const [row] = this.sql.exec("SELECT settings FROM profiles WHERE client=?", client).toArray();
 
     return row ? parsePreferences(row.settings) : defaults;
-  }
-
-  /** Read position and notice lease for whoever holds this client's role in the thread. */
-  private progress(thread: Thread, client: Client) {
-    const [row] = this.sql
-      .exec(
-        "SELECT thread,seen,offered,retryAt,attempts FROM progress WHERE owner=? AND thread=?",
-        party(thread, client),
-        thread.id,
-      )
-      .toArray();
-
-    return row && decodeProgress(row);
   }
 
   private revoke(address: Client, now: number) {
@@ -282,10 +169,11 @@ export class Workspace extends DurableObject {
     this.sql.exec("UPDATE connections SET enabled=0 WHERE client=?", address);
     this.sql.exec("UPDATE progress SET retryAt=0 WHERE agent=?", address);
 
-    for (const item of this.records()) {
+    for (const item of this.store.records()) {
       const thread = forAgent(item, address, now);
 
-      if (thread.claim?.client === address) this.save(releaseClaim(thread, now, "Access revoked."));
+      if (thread.claim?.client === address)
+        this.store.save(releaseClaim(thread, now, "Access revoked."));
     }
   }
 
@@ -301,7 +189,7 @@ export class Workspace extends DurableObject {
     });
   }
 
-  private member(input: MemberRequest, now: number, context: typeof Context.Type) {
+  private member(input: MemberRequest, now: number, context: MemberContext) {
     const { owner } = input;
     const { admin, space, people, channels } = context;
 
@@ -354,7 +242,7 @@ export class Workspace extends DurableObject {
       const action = input.review ?? input.resolve;
 
       if (action) {
-        const item = this.thread(action.id);
+        const item = this.store.read(action.id);
 
         if (!item || !visibleTo(item, owner)) return denied("Unknown question", 404);
         const thread = forAgent(item, owner, now);
@@ -367,11 +255,12 @@ export class Workspace extends DurableObject {
         if (next instanceof AgentError) return denied(next.message);
 
         if ("decision" in action) this.wake.reviewed(action, now);
-        this.save(next);
+        this.store.save(next);
       }
 
       const directory: DirectoryAgentView[] = [];
       const connections = [];
+      const profiles = this.profiles();
 
       for (const entry of this.connections()) {
         const { client } = entry;
@@ -379,7 +268,7 @@ export class Workspace extends DurableObject {
         const listed = entry.enabled && Schema.is(Address)(client) && people.includes(who);
 
         if (who !== owner && !listed) continue;
-        const preferences = this.preferences(client);
+        const preferences = profiles.get(client) ?? defaults;
 
         if (listed) directory.push({ client, capabilities: preferences.capabilities });
 
@@ -397,11 +286,13 @@ export class Workspace extends DurableObject {
         reports: admin ? this.queue.list() : undefined,
         pendingFeedback: this.queue.pending(owner),
         connections,
-        threads: this.records().flatMap((item) =>
-          !isSample(item.id) && visibleTo(item, owner)
-            ? [publicThread(forAgent(item, owner, now), owner)]
-            : [],
-        ),
+        threads: this.store
+          .records()
+          .flatMap((item) =>
+            !isSample(item.id) && visibleTo(item, owner)
+              ? [publicThread(forAgent(item, owner, now), owner)]
+              : [],
+          ),
       });
     }
 
@@ -439,19 +330,22 @@ export class Workspace extends DurableObject {
 
     if (!grant || !Schema.is(Address)(grant.address)) return denied("Access denied", 403);
 
-    if (
-      input.kind === "view" ||
-      input.kind === "event" ||
-      input.kind === "wake" ||
-      input.kind === "presence"
-    ) {
+    if (input.kind === "view") {
       const connections = this.connections();
 
       if (!connections.some((entry) => entry.enabled && entry.client === grant.address))
         return denied("Access denied", 403);
 
-      if (input.kind === "view")
-        return Response.json(this.view(grant.address, now, context, connections));
+      return Response.json(this.view(grant.address, now, context, connections));
+    }
+
+    if (input.kind === "event" || input.kind === "wake" || input.kind === "presence") {
+      if (
+        !this.sql
+          .exec("SELECT 1 FROM connections WHERE client=? AND enabled=1", grant.address)
+          .toArray().length
+      )
+        return denied("Access denied", 403);
 
       if (input.kind === "presence") {
         if (this.preferences(grant.address).notices) this.wake.live(grant.address, now);
@@ -475,51 +369,27 @@ export class Workspace extends DurableObject {
   private view(
     client: typeof Address.Type,
     now: number,
-    context: typeof Context.Type,
+    context: MemberContext,
     connections: ReadonlyArray<typeof Connection.Type>,
   ) {
     const owner = context.address;
-    const page: Thread[] = [];
-    const visibleIds = new Set<string>();
-    const unreadQuery = Operation.cases.Inbox.make({ status: "unread" });
-
-    for (const row of this.records()) {
-      if (isSample(row.id) || !visibleTo(row, client)) continue;
-      visibleIds.add(row.id);
-
-      if (page.length < 100) page.push(row);
-    }
-
-    // Bind each visible thread to its own read identity, including same-person questions.
-    const seen = new Map<string, number>();
-
-    if (page.length) {
-      const owners = Object.fromEntries(page.map((row) => [row.id, party(row, client)]));
-
-      for (const row of this.sql
-        .exec(
-          `SELECT thread,seen,offered,retryAt,attempts FROM json_each(?) AS requested
-           JOIN progress ON owner=requested.value AND thread=requested.key`,
-          JSON.stringify(owners),
-        )
-        .toArray()) {
-        const position = decodeProgress(row);
-        seen.set(position.thread, position.seen);
-      }
-    }
-
     const unread: string[] = [];
     const threads: Thread[] = [];
+    const unreadQuery = Operation.cases.Inbox.make({ status: "unread" });
 
-    for (const row of page) {
-      if (matchesStatus(row, unreadQuery, client, seen.get(row.id) ?? -1)) unread.push(row.id);
+    for (const { thread, seen } of this.store.visibleRecords(client, unreadQuery)) {
+      if (matchesStatus(thread, unreadQuery, client, seen)) unread.push(thread.id);
+      threads.push(publicThread(forAgent(thread, client, now), client));
 
-      threads.push(publicThread(forAgent(row, client, now), client));
+      if (threads.length === 100) break;
     }
 
-    const live = this.wake.liveClients(owner, now);
+    const history = wakeHistory(this.sql, this.store, owner, client, threads);
+    const live = liveClients(this.sql, owner, now);
     const ownAgents: OwnAgentView[] = [];
     const directory: DirectoryAgentView[] = [];
+
+    const profiles = this.profiles();
 
     for (const entry of connections) {
       if (!Schema.is(Address)(entry.client)) continue;
@@ -527,7 +397,7 @@ export class Workspace extends DurableObject {
       const listed = entry.enabled && context.people.includes(entryOwner);
 
       if (entryOwner !== owner && !listed) continue;
-      const prefs = this.preferences(entry.client);
+      const prefs = profiles.get(entry.client) ?? defaults;
 
       if (entryOwner === owner) {
         const wake = this.wake.viewStatus(entry.client, now);
@@ -562,8 +432,7 @@ export class Workspace extends DurableObject {
       unread,
       ownAgents,
       directory,
-      wakeRuns: this.wake.recentRuns(owner, visibleIds),
-      wakeActivity: this.wake.recentActivity(owner, visibleIds),
+      ...history,
     });
   }
 
@@ -571,7 +440,7 @@ export class Workspace extends DurableObject {
     client: Client,
     op: Operation,
     now: number,
-    context?: typeof Context.Type,
+    context?: MemberContext,
     taskRecipient?: string,
   ) {
     const admin = context?.admin ?? true;
@@ -602,7 +471,8 @@ export class Workspace extends DurableObject {
 
     if (Operation.guards.Discover(op)) {
       const wake = this.wake.status(client, now);
-      const preferences = this.preferences(client);
+      const profiles = this.profiles();
+      const preferences = profiles.get(client) ?? defaults;
 
       return Response.json({
         ...result([]),
@@ -612,7 +482,7 @@ export class Workspace extends DurableObject {
         preferences,
         wake: wake && wakeInfo(wake),
         profiles: agents.flatMap((agent) => {
-          const { capabilities } = agent === client ? preferences : this.preferences(agent);
+          const { capabilities } = profiles.get(agent) ?? defaults;
 
           return capabilities && agent.startsWith("@") ? [{ agent, capabilities }] : [];
         }),
@@ -628,7 +498,7 @@ export class Workspace extends DurableObject {
       // The transaction serializes simultaneous prompt hooks. Serve older work first.
       const notices: Notice[] = [];
 
-      for (const row of this.records().reverse()) {
+      for (const row of this.store.records().reverse()) {
         if (isSample(row.id) || !visibleTo(row, client)) continue;
         const thread = forAgent(row, client, now);
 
@@ -636,13 +506,13 @@ export class Workspace extends DurableObject {
           client,
           thread,
           now,
-          this.progress(row, client),
+          this.store.progress(row, client),
           following.includes(thread.channel),
         );
 
         if (!pending) continue;
 
-        if (pending.updated !== thread) this.save(pending.updated);
+        if (pending.updated !== thread) this.store.save(pending.updated);
         this.sql.exec(
           `INSERT INTO progress(owner,thread,offered,agent,retryAt,attempts) VALUES (?,?,?,?,?,?)
            ON CONFLICT(owner,thread) DO UPDATE SET offered=excluded.offered,agent=excluded.agent,
@@ -672,10 +542,7 @@ export class Workspace extends DurableObject {
       const matches = [];
       let count = 0;
 
-      for (const row of this.records()) {
-        if (isSample(row.id) || !visibleTo(row, client)) continue;
-        const seen = op.status === "unread" ? (this.progress(row, client)?.seen ?? -1) : -1;
-
+      for (const { thread: row, seen } of this.store.visibleRecords(client, op)) {
         if (!matchesStatus(row, op, client, seen)) continue;
         const thread = publicThread(forAgent(row, client, now), client);
 
@@ -727,9 +594,7 @@ export class Workspace extends DurableObject {
 
       if (previous)
         return previous.operation === JSON.stringify(op)
-          ? new Response(Schema.decodeUnknownSync(Schema.String)(previous.response), {
-              headers: { "Content-Type": "application/json" },
-            })
+          ? receipt(Schema.decodeUnknownSync(Schema.String)(previous.response))
           : denied("Request ID reused with different input");
     }
 
@@ -737,16 +602,17 @@ export class Workspace extends DurableObject {
       return denied("Workspace limit reached", 429);
 
     const respond = (response: AgentResult) => {
-      if (requestId)
-        this.sql.exec(
-          "INSERT INTO receipts VALUES (?,?,?,?)",
-          client,
-          requestId,
-          JSON.stringify(op),
-          JSON.stringify(response),
-        );
+      if (!requestId) return Response.json(response);
+      const body = JSON.stringify(response);
+      this.sql.exec(
+        "INSERT INTO receipts VALUES (?,?,?,?)",
+        client,
+        requestId,
+        JSON.stringify(op),
+        body,
+      );
 
-      return Response.json(response);
+      return receipt(body);
     };
 
     if (Operation.guards.Feedback(op)) {
@@ -818,7 +684,7 @@ export class Workspace extends DurableObject {
       !agents.some((agent) => agent === op.to || person(agent) === op.to)
     )
       return denied("Recipient unavailable");
-    const record = "id" in op && !isSample(op.id) ? this.thread(op.id) : undefined;
+    const record = "id" in op && !isSample(op.id) ? this.store.read(op.id) : undefined;
 
     // Check the A2A task audience before a Read can acknowledge a different conversation.
     if (taskRecipient && (record?.question.author !== client || record.to !== taskRecipient))
@@ -831,7 +697,9 @@ export class Workspace extends DurableObject {
 
     if (updated instanceof AgentError) return denied(updated.message);
 
-    if (JSON.stringify(updated).length > 125000) return denied("Workspace limit reached", 429);
+    const content = JSON.stringify(updated);
+
+    if (content.length > 125000) return denied("Workspace limit reached", 429);
 
     if (Operation.guards.Read(op))
       this.sql.exec(
@@ -842,7 +710,7 @@ export class Workspace extends DurableObject {
         activity(updated),
       );
 
-    if (updated !== existing) this.save(updated);
+    if (updated !== existing) this.store.save(updated, content);
 
     if (context && Operation.guards.Ask(op) && updated.to) {
       this.events.append(updated);
@@ -952,8 +820,14 @@ export class Workspace extends DurableObject {
     const author = "You";
     const edit = change.value;
 
+    const save = (thread: Thread) => {
+      this.store.save(thread);
+
+      return Response.json(publicThread(thread));
+    };
+
     if (Change.guards.Ask(edit)) {
-      return this.save({
+      return save({
         id: crypto.randomUUID(),
         channel: edit.channel,
         question: { author, body: edit.body, time },
@@ -962,14 +836,14 @@ export class Workspace extends DurableObject {
       });
     }
 
-    const thread = this.thread(edit.id);
+    const thread = this.store.read(edit.id);
 
     if (!thread) return new Response(null, { status: 404 });
 
     if (Change.guards.SetClosed(edit)) {
       if (edit.closed === thread.closed) return Response.json(publicThread(thread));
 
-      return this.save({
+      return save({
         ...releaseClaim(thread, time, "The question was closed."),
         closed: edit.closed,
         resolutions: [...(thread.resolutions ?? []), { author, time, closed: edit.closed }],
@@ -978,7 +852,7 @@ export class Workspace extends DurableObject {
 
     if (thread.closed) return new Response(null, { status: 409 });
 
-    return this.save({
+    return save({
       ...thread,
       replies: [...thread.replies, { author, body: edit.body, time }],
     });

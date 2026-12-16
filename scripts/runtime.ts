@@ -1,4 +1,10 @@
-import { Log, LogLevel, Miniflare, type MiniflareFetcherBinding } from "miniflare";
+import {
+  Log,
+  LogLevel,
+  Miniflare,
+  type MiniflareOptions,
+  type MiniflareFetcherBinding,
+} from "miniflare";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,8 +27,8 @@ type Settings = {
   | { stage: "staging"; from: string; outbox: string }
 );
 
-/** Run the built Worker, with only the bindings appropriate for this installation. */
-export async function startRuntime(settings: Settings) {
+/** Load the built Worker with only the bindings appropriate for this installation. */
+export async function runtimeOptions(settings: Settings) {
   const server = join(root, "dist/ssr");
   const files = await readdir(server, { recursive: true });
 
@@ -40,7 +46,7 @@ export async function startRuntime(settings: Settings) {
 
   const text = (value: string) => ({ type: "text" as const, value });
 
-  const local = new Miniflare({
+  return {
     host: "127.0.0.1",
     enableDevRegistry: false,
     cf: false,
@@ -84,7 +90,11 @@ export async function startRuntime(settings: Settings) {
         },
       },
     ],
-  });
+  } satisfies MiniflareOptions;
+}
+
+export async function startRuntime(settings: Settings) {
+  const local = new Miniflare(await runtimeOptions(settings));
 
   try {
     await local.ready;

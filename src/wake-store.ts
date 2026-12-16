@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { Option, Schema } from "effect";
+import { Schema } from "effect";
 import { AgentError, Operation, type Review } from "./agents.ts";
 import { limits } from "./directory.ts";
 import { exchange, forAgent, party, person, releaseClaim } from "./exchange.ts";
@@ -14,7 +14,7 @@ import {
   type WakeReview,
   type WakeReason,
 } from "./wake.ts";
-import { WakeActivityView, WakeRunView, wakeView, type WakeView } from "./view.ts";
+import { wakeView, type WakeView } from "./view.ts";
 
 const decodePolicy = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -44,19 +44,6 @@ const decodeRun = Schema.decodeUnknownSync(
 const decodeUsage = Schema.decodeUnknownSync(
   Schema.Struct({ runs: Schema.Int, active: Schema.Int, cents: Schema.Int }),
 );
-
-const decodeRecentRun = Schema.decodeUnknownSync(
-  Schema.Struct({
-    id: Id,
-    client: Address,
-    state: WakeRunView.fields.state,
-    started: Schema.NullOr(Schema.Int),
-    until: Schema.Int,
-    cents: Schema.Int,
-  }),
-);
-
-const parseActivity = Schema.decodeUnknownOption(WakeActivityView);
 
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
 const refused = () => new Response(null, { status: 403 });
@@ -123,51 +110,47 @@ export class WakeStore {
     );
   }
 
-  status(client: string, now: number): WakeStatus | undefined {
-    const config = this.config(client);
-
-    if (!config) return;
-    const { id, state, policy, reason, updated } = config;
-
-    const waiting = reason === "Draft awaiting review";
-
-    const pending =
-      waiting &&
+  private pendingDraft(client: string, now: number) {
+    return (
       this.sql
         .exec(
           "SELECT 1 FROM wake_runs WHERE client=? AND state='draft' AND until>? LIMIT 1",
           client,
           now,
         )
-        .toArray().length;
+        .toArray().length > 0
+    );
+  }
+
+  private policyStatus(client: string, now: number) {
+    const config = this.config(client);
+
+    if (!config) return;
+    const { id, state, policy, reason, updated } = config;
 
     return {
       id,
       state,
       policy,
-      reason: waiting && !pending ? "Draft expired" : reason,
+      reason:
+        reason === "Draft awaiting review" && !this.pendingDraft(client, now)
+          ? ("Draft expired" as const)
+          : reason,
       updated,
-      ...this.usage(person(client), now),
     };
+  }
+
+  status(client: string, now: number): WakeStatus | undefined {
+    const status = this.policyStatus(client, now);
+
+    return status && { ...status, ...this.usage(person(client), now) };
   }
 
   /** Read-only wake projection for the terminal viewer. Never mutates storage. */
   viewStatus(client: string, now: number): WakeView | undefined {
-    const config = this.config(client);
+    const status = this.policyStatus(client, now);
 
-    if (!config) return;
-    const { id, state, policy, reason, updated } = config;
-    const waiting = reason === "Draft awaiting review";
-
-    const pending =
-      waiting &&
-      this.sql
-        .exec(
-          "SELECT 1 FROM wake_runs WHERE client=? AND state='draft' AND until>? LIMIT 1",
-          client,
-          now,
-        )
-        .toArray().length;
+    if (!status) return;
 
     const usage = decodeUsage(
       this.sql
@@ -181,81 +164,7 @@ export class WakeStore {
         .one(),
     );
 
-    return wakeView({
-      id,
-      state,
-      policy,
-      reason: waiting && !pending ? "Draft expired" : reason,
-      updated,
-      ...usage,
-    });
-  }
-
-  liveClients(owner: string, now: number) {
-    const active = new Set<string>();
-
-    for (const row of this.sql
-      .exec("SELECT client FROM live_sessions WHERE owner=? AND until>?", owner, now)
-      .toArray()) {
-      if (Schema.is(Address)(row.client)) active.add(row.client);
-    }
-
-    return active;
-  }
-
-  recentRuns(owner: string, visible: ReadonlySet<string>, limit = 20): ReadonlyArray<WakeRunView> {
-    const runs: WakeRunView[] = [];
-
-    for (const row of this.sql
-      .exec(
-        "SELECT id,client,state,started,until,cents FROM wake_runs WHERE owner=? ORDER BY COALESCE(started,until) DESC LIMIT ?",
-        owner,
-        limit,
-      )
-      .toArray()) {
-      const parsed = decodeRecentRun(row);
-
-      if (!visible.has(parsed.id)) continue;
-      runs.push(
-        WakeRunView.make({
-          threadId: parsed.id,
-          client: parsed.client,
-          state: parsed.state,
-          started: parsed.started,
-          until: parsed.until,
-          cents: parsed.cents,
-        }),
-      );
-    }
-
-    return runs;
-  }
-
-  recentActivity(
-    owner: string,
-    visible: ReadonlySet<string>,
-    limit = 25,
-  ): ReadonlyArray<WakeActivityView> {
-    const entries: WakeActivityView[] = [];
-
-    for (const row of this.sql
-      .exec(
-        "SELECT actor,action,target,time FROM audit WHERE actor LIKE ? ORDER BY time DESC, rowid DESC LIMIT 60",
-        owner + "/%",
-      )
-      .toArray()) {
-      const parsed = parseActivity(row);
-
-      if (Option.isNone(parsed)) continue;
-      const item = parsed.value;
-
-      if (!item.target.startsWith(owner + "/") && !visible.has(item.target)) continue;
-      entries.push(item);
-
-      if (entries.length === limit) break;
-    }
-
-    return entries;
+    return wakeView({ ...status, ...usage });
   }
 
   reviewed(review: typeof Review.Type, now: number) {
@@ -271,16 +180,7 @@ export class WakeStore {
     if (!row || !Schema.is(Address)(row.client)) return;
     const status = this.config(row.client);
 
-    if (
-      status?.state === "on" &&
-      !this.sql
-        .exec(
-          "SELECT 1 FROM wake_runs WHERE client=? AND state='draft' AND until>? LIMIT 1",
-          row.client,
-          now,
-        )
-        .toArray().length
-    )
+    if (status?.state === "on" && !this.pendingDraft(row.client, now))
       this.note(
         row.client,
         review.decision === "approve" ? "Draft approved" : "Draft discarded",
