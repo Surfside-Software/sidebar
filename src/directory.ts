@@ -64,6 +64,8 @@ const otherMembers = `SELECT 1 FROM members other WHERE other.space=members.spac
 
 const parseAddress = Schema.decodeUnknownSync(Schema.Struct({ address: Person }));
 const parseName = Schema.decodeUnknownSync(Schema.Struct({ name: Name }));
+const memberCodesPerDay = 500;
+const signupCodesPerDay = 300;
 const inviteTime = 7 * 24 * 60 * 60 * 1000;
 
 /** Directory and workspace audit rows expire after one calendar year in UTC. */
@@ -77,7 +79,12 @@ export const limits = {
   channels: 32,
   grants: 100,
   actionsPerMinute: 300,
-  codesPerDay: 50,
+  codesPerAddressPerHour: 5,
+  codesPerIpPerHour: 10,
+  memberCodesPerDay,
+  signupCodesPerDay,
+  codesPerDay: memberCodesPerDay + signupCodesPerDay,
+  invitationsPerDay: 20,
   storage: 64 * 1024 * 1024,
 };
 
@@ -114,8 +121,24 @@ export class Directory {
     return results.map((row) => parseEntry(row));
   }
 
+  async unsubscribe(recipient: string) {
+    await this.db.prepare("INSERT OR IGNORE INTO never_email VALUES (?)").bind(recipient).run();
+  }
+
+  async unsubscribed(recipient: string) {
+    return !!(await this.db
+      .prepare("SELECT 1 FROM never_email WHERE recipient=?")
+      .bind(recipient)
+      .first());
+  }
+
   /** Match the exact offer the verified recipient saw, including its issue time. */
-  async respond(email: string, invitation: Invitation, decision: "accept" | "decline") {
+  async respond(
+    email: string,
+    invitation: Invitation,
+    decision: "accept" | "decline",
+    recipient: string,
+  ) {
     const { space, address, updated } = invitation;
     const now = Date.now();
     const accept = decision === "accept";
@@ -130,6 +153,9 @@ export class Directory {
       this.db
         .prepare("INSERT INTO membership_history SELECT ?,?,?,?,? WHERE changes()=1")
         .bind(space, address, accept ? "accepted" : "declined", address, now),
+      this.db
+        .prepare("DELETE FROM never_email WHERE changes()=1 AND recipient=? AND ?='accept'")
+        .bind(recipient, decision),
     ]);
 
     return change?.meta.changes === 1;

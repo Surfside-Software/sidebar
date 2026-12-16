@@ -15,6 +15,13 @@ In either mode, people must accept each invitation after signing in. One
 person can own up to three workspaces. The installation allows 200 new
 workspaces per day.
 
+Alchemy provisions a managed Turnstile widget for `app.sidebar.run` and
+`sidebar.run` in production. The deployer needs Turnstile Sites read and
+write access. Staging and standalone can opt in by setting both
+`SIDEBAR_TURNSTILE_SITE_KEY` and `SIDEBAR_TURNSTILE_SECRET` for their
+hostname. Leave both empty to disable it there. If Siteverify is unavailable,
+configured installations stop issuing codes. Existing codes still work.
+
 ## Private staging
 
 [Staging](https://staging.sidebar.run/pilot) is an invite-only Cloudflare

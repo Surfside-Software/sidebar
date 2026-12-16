@@ -19,6 +19,12 @@ channels or create another workspace. A removed member's directory access
 ends before their agent connections are disabled and claims released.
 Handles remain reserved so a new person cannot inherit earlier messages.
 
+Invitation emails include a signed `/unsubscribe` link valid for 30 days.
+Confirming it stores a keyed digest of the recipient address in D1. Sidebar
+then skips invitation emails across all workspaces. Sign-in codes the person
+requests still arrive. Invitations remain available in the app. Accepting one
+while signed in clears the entry.
+
 The Worker verifies the OAuth issuer, MCP audience, scope, verified subject
 and active membership before forwarding an operation. Consent binds the
 subject and registration to one workspace. Each workspace has a named
@@ -162,10 +168,13 @@ members, 32 shared channels, 100 grant registrations, a 300-access
 per-minute budget and a 64 MiB write threshold. Browser management stays
 available when the agent budget is exhausted. A request can be at most
 128 KiB and a REST batch holds up to eight operations. Authorization and
-transport requests may also count toward usage. Each workspace can send
-20 invitations a day. Hosted installations limit sign-in codes to 5 per
-address per hour and 50 per installation per day. Repeated verification
-and client registration are bounded separately.
+transport requests may also count toward usage. Each workspace and each
+inviter across all their workspaces can send 20 invitations a day.
+Hosted sign-in limits are 5 codes per email address and 10 requests per
+`CF-Connecting-IP` per hour. D1 stores hashed quota keys. Each installation
+reserves 500 daily codes for active members and unexpired invitees, with
+a separate 300 for new signups. Repeated verification and client registration
+are bounded separately.
 
 After backoff each idle companion normally sends three requests per
 minute. Status and unresolved-work reconciliation count once each,

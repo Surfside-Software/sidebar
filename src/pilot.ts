@@ -15,6 +15,7 @@ import { Name, Id } from "./inbox.ts";
 import {
   accountPage,
   connectionMail,
+  invitationMail,
   login,
   workspacePage,
   codePage,
@@ -31,6 +32,8 @@ import {
   WorkspaceName,
   type Member,
 } from "./directory.ts";
+import { recipientKey, unsubscribeLink, unsubscribeRecipient } from "./mail-preferences.ts";
+import { verifiedChallenge } from "./turnstile.ts";
 import type { Installation } from "./installation.ts";
 import type { MemberRequest } from "./member-request.ts";
 
@@ -285,6 +288,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
   if (
     ![
       "/connect",
+      "/unsubscribe",
       "/consent",
       "/pilot",
       "/pilot/settings",
@@ -298,6 +302,27 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
   if (post && request.headers.get("origin") !== origin) return bad(403);
 
   if (!post && request.method !== "GET") return bad(405);
+
+  if (pathname === "/unsubscribe") {
+    const recipient = unsubscribeRecipient(secret, searchParams.get("token"));
+
+    if (!recipient) return bad();
+
+    if (!post)
+      return page(
+        "Stop Sidebar emails",
+        "<p>This stops workspace invitations to this address across all of Sidebar. Sign-in codes you request yourself still arrive. Accepting an invitation while signed in turns invitations back on.</p><button>Unsubscribe</button>",
+      );
+
+    await db.unsubscribe(recipient);
+
+    return page(
+      "You’re unsubscribed",
+      '<p>Sidebar won’t send invitations to this address. To turn them back on, <a href="/pilot">sign in</a> and accept an invitation.</p>',
+      "",
+      true,
+    );
+  }
 
   if (pathname === "/pilot/logout" && post) {
     const result = await auth.api.signOut({ headers: request.headers, asResponse: true });
@@ -314,7 +339,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     return bad();
 
   if (pathname === "/connect") {
-    const signIn = (error = "") => login(local, config.signup, error);
+    const signIn = (error = "") => login(local, config.signup, error, config.turnstile?.siteKey);
 
     if (!post) return searchParams.has("code") && !oauth ? codePage(local, "") : signIn();
     const form = await request.formData();
@@ -322,21 +347,39 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
     if (!email) return signIn("Enter a valid email address.");
 
-    if (email === config.owner) await db.initialize(config.owner, config.handle);
-
-    if (
-      local !== Schema.is(TestEmail)(email) ||
-      (config.signup === "invite" && !(await db.available(email)).length)
-    )
-      return local ? signIn("Use a pilot invitation address.") : codePage(false, email);
     const otp = form.get("otp");
+    const limitReached = () => signIn("The sign-in limit was reached. Try again later.");
+
+    if (otp === null) {
+      // Standalone Miniflare sees the gateway's loopback address for every visitor.
+      const ip =
+        env.APP_STAGE === "production" || env.APP_STAGE === "staging"
+          ? request.headers.get("CF-Connecting-IP")
+          : null;
+
+      if (ip && !(await db.allow("code-ip:" + ip, limits.codesPerIpPerHour, hour)))
+        return limitReached();
+
+      if (!(await verifiedChallenge(config, form)))
+        return signIn("Complete the verification and try again.");
+    }
+
+    if (email === config.owner) await db.initialize(config.owner, config.handle);
+    const known = (await db.available(email)).length > 0;
+
+    if (local !== Schema.is(TestEmail)(email) || (config.signup === "invite" && !known))
+      return local ? signIn("Use a pilot invitation address.") : codePage(false, email);
 
     if (otp === null) {
       if (
-        !(await db.allow("code:" + email, local ? 50 : 5, hour)) ||
-        !(await db.allow("mail", limits.codesPerDay, 24 * hour))
+        !(await db.allow("code:" + email, local ? 50 : limits.codesPerAddressPerHour, hour)) ||
+        !(await db.allow(
+          known ? "mail:members" : "mail:signup",
+          known ? limits.memberCodesPerDay : limits.signupCodesPerDay,
+          24 * hour,
+        ))
       )
-        return signIn("The sign-in limit was reached. Try again later.");
+        return limitReached();
 
       const sent = await auth.api
         .sendVerificationOTP({ body: { email, type: "sign-in" } })
@@ -404,7 +447,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
     if (!invitation || (reply !== "accept" && reply !== "decline")) return bad();
 
-    if (!(await db.respond(email, invitation, reply))) return bad(409);
+    if (!(await db.respond(email, invitation, reply, recipientKey(secret, email)))) return bad(409);
 
     return resume(reply === "accept" ? invitation.space : undefined);
   }
@@ -601,26 +644,24 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     }
 
     if (invite && Schema.is(Name)(handle) && local === Schema.is(TestEmail)(invite)) {
-      if (!(await db.allow("invite:" + space, 20, 24 * hour)))
+      if (
+        !(await db.allow("inviter:" + email, limits.invitationsPerDay, 24 * hour)) ||
+        !(await db.allow("invite:" + space, limits.invitationsPerDay, 24 * hour))
+      )
         return settings("Daily invitation limit reached.");
 
       if (!(await db.invite(membership, invite, "@" + handle)))
         return settings("Check the handle, email and member limit.");
 
+      const recipient = recipientKey(secret, invite);
+
+      if (await db.unsubscribed(recipient)) return done();
+
       const sent = await config
-        .send(invite, {
-          subject: "Invitation to Sidebar",
-          text:
-            "You are invited to join " +
-            space +
-            " as @" +
-            handle +
-            ". Sign in at " +
-            origin +
-            "/pilot?workspace=" +
-            space +
-            " within seven days.",
-        })
+        .send(
+          invite,
+          invitationMail(space, owner, origin, unsubscribeLink(origin, secret, recipient)),
+        )
         .then(
           () => true,
           () => false,

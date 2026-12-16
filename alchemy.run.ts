@@ -5,7 +5,7 @@ import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
 import { hosted, Signup, workerRoutes, type HostedStage } from "./src/hosting.ts";
 
 /** One hosted installation. Never publish the demo, a development URL or previews. */
-const site = (stage: HostedStage) => {
+const site = (stage: HostedStage, widget?: Cloudflare.Turnstile.Widget) => {
   const { domain, sender } = hosted[stage];
   const from = "login@" + sender;
 
@@ -26,6 +26,11 @@ const site = (stage: HostedStage) => {
         stage === "production"
           ? Config.schema(Signup, "SIDEBAR_SIGNUP").pipe(Config.withDefault(hosted[stage].signup))
           : hosted[stage].signup,
+      SIDEBAR_TURNSTILE_SITE_KEY:
+        widget?.sitekey ?? Config.String("SIDEBAR_TURNSTILE_SITE_KEY").pipe(Config.withDefault("")),
+      SIDEBAR_TURNSTILE_SECRET:
+        widget?.secret ??
+        Config.Redacted("SIDEBAR_TURNSTILE_SECRET").pipe(Config.withDefault(Redacted.make(""))),
       SIDEBAR_OWNER: Config.Redacted("SIDEBAR_OWNER"),
       SIDEBAR_HANDLE: Config.String("SIDEBAR_HANDLE").pipe(Config.withDefault("owner")),
       SIDEBAR_FROM: from,
@@ -78,7 +83,15 @@ export default Alchemy.Stack(
       previewEnabled: false,
     });
 
-    yield* site(stage);
+    const widget =
+      stage === "production"
+        ? yield* Cloudflare.Turnstile.Widget("SignIn", {
+            mode: "managed",
+            domains: [hosted.production.domain, hosted.production.alias],
+          })
+        : undefined;
+
+    yield* site(stage, widget);
 
     return { url: "https://" + hosted[stage].domain, senderReady: mail.enabled };
   }),

@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS never_email (recipient TEXT PRIMARY KEY);
