@@ -3,6 +3,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -13,7 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        # Windows bills GitHub minutes, so it runs only when started by hand.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04"]') }}
     # The CI_RUNNER repository variable (skipbox) runs the Linux leg. Unset, it runs on GitHub.
     runs-on: ${{ matrix.os == 'ubuntu-24.04' && vars.CI_RUNNER || matrix.os }}
     steps:
