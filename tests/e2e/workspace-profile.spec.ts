@@ -312,13 +312,17 @@ async function benchmark(local: Miniflare, origin: string, authorization: string
       () => rpc("tools/list", { _meta: meta }),
       Schema.Struct({ result: Schema.Struct({ tools: Schema.Array(Schema.Unknown) }) }),
     );
-    await measure("inbox", () => call("inbox"), tool);
-    await measure("unread", () => call("inbox", { status: "unread" }), tool);
+    const inbox = await measure("inbox", () => call("inbox"), tool);
+    const unread = await measure("unread", () => call("inbox", { status: "unread" }), tool);
+    expect(inbox[0]?.result.structuredContent.nextOffset).toBe(20);
+    expect(unread[0]?.result.structuredContent.nextOffset).toBe(20);
     await measure("read", () => call("read", { id: "q9" }), tool);
     await measure("discover", () => call("discover"), tool);
     const pages = await measure("events", () => events(cursor), poll);
     expect(pages[0]?.result.events).toHaveLength(25);
-    await measure("workspace", () => request("/pilot/workspace", { cookie }), Snapshot);
+    const workspace = () => request("/pilot/workspace", { cookie });
+    const snapshots = await measure("workspace", workspace, Snapshot);
+    expect(snapshots[0]?.threads[0]?.id).toBe("q1999");
 
     const views = await measure(
       "view",
@@ -327,6 +331,7 @@ async function benchmark(local: Miniflare, origin: string, authorization: string
     );
 
     expect(views[0]?.threads).toHaveLength(100);
+    expect(views[0]?.threads.slice(0, 20)).toEqual(inbox[0]?.result.structuredContent.threads);
     expect(views[0]?.directory).toHaveLength(20);
     expect(views[0]?.wakeRuns).toHaveLength(20);
     expect(views[0]?.wakeActivity).toHaveLength(25);
@@ -378,6 +383,26 @@ async function benchmark(local: Miniflare, origin: string, authorization: string
       "GetTask",
       (i) => a2a("GetTask", { id: tasks[i]?.result.task.id ?? "" }),
       Schema.Struct({ result: task }),
+    );
+
+    // Recheck projections after the timed requests. A replaced row must be
+    // decoded again, and stale wake references must never disclose private IDs.
+    const db = await local.unsafeGetDurableObjectStorage("sidebar", "Workspace", { name: "pilot" });
+    await db.exec(
+      "UPDATE threads SET content=json_set(content,'$.closed',json('true')) WHERE id='q1999'",
+    );
+    await db.exec("INSERT INTO audit VALUES('@avery/desk','wake started','q1',?)", Date.now());
+    const refreshed = Schema.decodeUnknownSync(Snapshot)(await (await workspace()).json());
+    expect(refreshed.threads.find((t) => t.id === "q1999")?.closed).toBe(true);
+
+    const latest = Schema.decodeUnknownSync(ViewerSnapshot)(
+      await (await request("/api/v1/view", { authorization })).json(),
+    );
+
+    expect(latest.wakeActivity).toHaveLength(25);
+    expect(latest.wakeActivity.some((entry) => entry.target === "q1")).toBe(false);
+    expect(latest.wakeRuns.some((run) => !latest.threads.some((t) => t.id === run.threadId))).toBe(
+      true,
     );
   } finally {
     cpu.close();
