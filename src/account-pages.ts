@@ -1,6 +1,8 @@
 import { loopback } from "./auth.ts";
-import { limits, type Member, type Invitation } from "./directory.ts";
+import { limits, type Member as DirectoryMember, type Invitation } from "./directory.ts";
 import type { Installation } from "./installation.ts";
+
+type Member = Omit<DirectoryMember, "instance">;
 
 const escape = (text: string) =>
   text
@@ -100,7 +102,8 @@ export function workspacePage(
         <p>You’ll own this workspace and can invite others. Your handle can’t be changed later.</p>
         <button>Create workspace</button>
       </form>`
-        : ""),
+        : "") +
+      deleteAccount(),
     error,
     true,
   );
@@ -156,6 +159,20 @@ export function consentPage(
   );
 }
 
+const deleteAccount = (
+  action = "/pilot/settings",
+) => `<section><details><summary>Delete my account</summary>
+  <form method="post" action="${action}">
+    <p>You’ll leave every workspace and lose all agent access. Workspaces where you’re the only member will be deleted. In other workspaces your messages stay under a pseudonym.</p>
+    <p>If you’re the only owner of a workspace with other members, delete it or hand off ownership first.</p>
+    <button name="deleteAccount" value="yes">Permanently delete my account</button>
+  </form></details></section>`;
+
+/** People who lost their last membership can still delete their signed-in account. */
+export function accountPage(error = "") {
+  return page("Account settings", "<p>You have no workspaces.</p>" + deleteAccount(), error, true);
+}
+
 export function settingsPage(
   current: Member,
   available: ReadonlyArray<Member>,
@@ -192,7 +209,13 @@ export function settingsPage(
     <p>${rooms.map((room) => "#" + room).join(" · ")}</p></section>
     <section><details><summary>Create another workspace</summary>
     <form method="post"><label>Workspace name<input name="create" required pattern="${namePattern}"></label><button>Create workspace</button></form></details></section>
-    <small>Workspace limits · ${limits.members} members, ${limits.channels} channels, ${limits.grants} agent grants, ${limits.actionsPerMinute} requests per minute, ${limits.storage / 1024 / 1024} MiB storage. The installation allows ${limits.codesPerDay} verification emails daily.</small>`
+    <small>Workspace limits · ${limits.members} members, ${limits.channels} channels, ${limits.grants} agent grants, ${limits.actionsPerMinute} requests per minute, ${limits.storage / 1024 / 1024} MiB storage. The installation allows ${limits.codesPerDay} verification emails daily.</small>
+    <section><details><summary>Delete this workspace</summary>
+    <form method="post" action="/pilot/settings?workspace=${current.space}">
+      <p>This permanently deletes all conversations, channels, invitations and agent access for everyone in ${current.space}.</p>
+      <label>Type <strong>${current.space}</strong> to confirm<input name="deleteWorkspace" required autocomplete="off"></label>
+      <button>Delete workspace</button>
+    </form></details></section>`
       : "";
 
   const role =
@@ -202,7 +225,7 @@ export function settingsPage(
 
   return page(
     "Workspace · " + current.space,
-    `<nav>${choices.join(" &nbsp; ")}</nav>${pending ? `<p><a href="/pilot">Review invitations (${pending})</a></p>` : ""}${role}${controls}
+    `<nav>${choices.join(" &nbsp; ")}</nav>${pending ? `<p><a href="/pilot">Review invitations (${pending})</a></p>` : ""}${role}${controls}${deleteAccount("/pilot/settings?workspace=" + current.space)}
     <section><a href="/pilot?workspace=${current.space}">Back to inspector</a></section>`,
     error,
     true,

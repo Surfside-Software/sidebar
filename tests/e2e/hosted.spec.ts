@@ -133,6 +133,14 @@ for (const stage of ["staging", "production"] as const)
         expect((await get("/pilot/workspace", cookie)).status).toBe(403);
         const create = (name: string) => post("/pilot", { create: name, handle: "sam" }, cookie);
         expect(await (await create("pilot")).text()).toContain("Choose another workspace name");
+
+        const reserved = await post(
+          "/pilot",
+          { create: "studio", handle: "deleted-0123456789abcdef" },
+          cookie,
+        );
+
+        expect(reserved.status).toBe(200);
         expect((await create("studio")).status).toBe(303);
         expect(await (await get("/pilot/workspace?workspace=studio", cookie)).json()).toMatchObject(
           {
@@ -187,9 +195,15 @@ for (const stage of ["staging", "production"] as const)
       }
 
       const guest = "guest@example.invalid";
-      const invite = await post("/pilot/settings", { email: guest, handle: "guest" }, cookie);
-      expect(invite.status).toBe(303);
-      await expect.poll(async () => (await letters()).length).toBe(stage === "staging" ? 2 : 3);
+
+      const invite = async (handle: string) => {
+        const before = await letters();
+        const response = await post("/pilot/settings", { email: guest, handle }, cookie);
+        expect(response.status).toBe(303);
+        await expect.poll(async () => (await letters()).length).toBe(before.length + 1);
+      };
+
+      await invite("guest");
       const recipient = await signIn(guest);
       const pending = await (await get("/pilot", recipient)).text();
       expect(pending).toContain("@owner");
@@ -217,6 +231,42 @@ for (const stage of ["staging", "production"] as const)
 
       if (stage === "production") expect(await first.text()).toContain("daily limit of 200");
       else expect(first.status).toBe(403);
+
+      const settings = await (await get("/pilot/settings", recipient)).text();
+      expect(settings).toContain("You have no workspaces");
+      expect(settings).toContain("Delete my account");
+
+      // Reissuing the invitation must not make the old form valid again.
+      await invite("guest");
+
+      const stale = await post(
+        "/pilot",
+        { invitation: "pilot", issued, reply: "accept" },
+        recipient,
+      );
+
+      expect(stale.status).toBe(400);
+      const offers = await (await get("/pilot", recipient)).text();
+      expect(offers).toContain("invited you to join");
+      expect(offers).toContain('action="/pilot/settings"');
+
+      expect((await post("/pilot/settings", { deleteAccount: "yes" }, recipient)).status).toBe(303);
+      expect((await get("/pilot/workspace", recipient)).status).toBe(401);
+      expect(
+        await identity.prepare("SELECT 1 FROM members WHERE email=?").bind(guest).first(),
+      ).toBeNull();
+
+      if (stage === "production") {
+        const fresh = await (await get("/pilot", await signIn(guest))).text();
+        expect(fresh).toContain("Create your workspace");
+        expect(fresh).not.toContain("invited you to join");
+      } else {
+        const before = await letters();
+        await post("/connect", { email: guest });
+        expect(await letters()).toHaveLength(before.length);
+        await invite("returning");
+        expect(await (await get("/pilot", await signIn(guest))).text()).toContain("@returning");
+      }
     } finally {
       await local.dispose();
       await rm(outbox, { recursive: true, force: true });

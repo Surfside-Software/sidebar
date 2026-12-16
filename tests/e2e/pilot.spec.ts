@@ -1,8 +1,12 @@
+import { betterAuth } from "better-auth";
+import { authOptions } from "../../src/auth.ts";
+import { Directory } from "../../src/directory.ts";
+import { startRuntime } from "../../scripts/runtime.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { Stored } from "../../scripts/grant.ts";
 import { Effect, Schema } from "effect";
 import { connect, promptNotice } from "./client.ts";
@@ -13,6 +17,7 @@ async function authorize(
   agent: string,
   profile: string,
   workspace = "pilot",
+  handle = member,
 ) {
   const pair = spawn(process.execPath, ["scripts/pair.ts", profile, "--test-workspace"], {
     stdio: ["ignore", "pipe", "ignore"],
@@ -55,7 +60,7 @@ async function authorize(
 
       if (await page.getByLabel("Workspace").count())
         await page.getByLabel("Workspace").selectOption(workspace);
-      else await expect(page.getByText("@" + member, { exact: true })).toBeVisible();
+      else await expect(page.getByText("@" + handle, { exact: true })).toBeVisible();
       await page.getByLabel("Agent name").fill(agent);
       await page.getByRole("button", { name: "Allow access" }).click();
       await page.waitForURL("**/?pilot*");
@@ -70,6 +75,18 @@ async function authorize(
   } finally {
     if (pair.exitCode === null) pair.kill();
   }
+}
+
+async function api(request: APIRequestContext, profile: string) {
+  const stored = Schema.decodeSync(Schema.fromJsonString(Stored))(
+    await readFile(".local/test-grants/" + profile + ".json", "utf8"),
+  );
+
+  return (data: Schema.Json) =>
+    request.post("/api/v1/operations", {
+      headers: { Authorization: "Bearer " + stored.tokens.access_token },
+      data,
+    });
 }
 
 test("the MCP resource and pilot inspector reject anonymous access", async ({ request, page }) => {
@@ -316,18 +333,6 @@ test("an owner can triage feedback and approve a private draft only within the s
   const settings = "/pilot/settings?workspace=" + workspace;
   const inbox = "/pilot?workspace=" + workspace;
 
-  async function api(profile: string) {
-    const stored = Schema.decodeSync(Schema.fromJsonString(Stored))(
-      await readFile(".local/test-grants/" + profile + ".json", "utf8"),
-    );
-
-    return (data: Schema.Json) =>
-      request.post("/api/v1/operations", {
-        headers: { Authorization: "Bearer " + stored.tokens.access_token },
-        data,
-      });
-  }
-
   try {
     await page.goto("/pilot");
     await page.getByLabel("Email").fill("avery@sidebar.test");
@@ -354,9 +359,9 @@ test("an owner can triage feedback and approve a private draft only within the s
     await authorize(page, "avery", "desk", a, workspace);
     await authorize(member, "sam", "reviewer", s, workspace);
     await authorize(other, "maya", "separate", m);
-    const ownerCall = await api(a);
-    const samCall = await api(s);
-    const otherCall = await api(m);
+    const ownerCall = await api(request, a);
+    const samCall = await api(request, s);
+    const otherCall = await api(request, m);
     const inspect = async (data: Schema.Json) => (await ownerCall(data)).json();
 
     const privateQuestion = {
@@ -616,6 +621,257 @@ test("an owner can triage feedback and approve a private draft only within the s
     await other.close();
 
     for (const name of names) await rm(".local/test-grants/" + name + ".json", { force: true });
+  }
+});
+
+test("deletion protects shared workspaces, anonymizes posts and retires grants before name reuse", async ({
+  browser,
+  page,
+  request,
+}) => {
+  test.setTimeout(60000);
+  const guest = await browser.newPage();
+  const workspace = "delete-" + crypto.randomUUID().slice(0, 8);
+  const settings = "/pilot/settings?workspace=" + workspace;
+  const ownerProfile = crypto.randomUUID();
+  const guestProfile = crypto.randomUUID();
+  const freshProfile = crypto.randomUUID();
+
+  async function invite(handle: string) {
+    await page.getByText("Invite a colleague").click();
+    await page.getByLabel("Colleague’s email").fill("riley@sidebar.test");
+    await page.getByLabel("Handle without @").fill(handle);
+    await page.getByRole("button", { name: "Send invitation" }).click();
+  }
+
+  async function create() {
+    await page.getByText("Create another workspace").click();
+    await page.getByLabel("Workspace name").fill(workspace);
+    await page.getByRole("button", { name: "Create workspace" }).click();
+    await expect(page.getByRole("heading", { name: "Workspace · " + workspace })).toBeVisible();
+  }
+
+  async function deleteAccount(actor: Page) {
+    await actor.getByText("Delete my account", { exact: true }).click();
+    await actor.getByRole("button", { name: "Permanently delete my account" }).click();
+  }
+
+  async function remove(name: string) {
+    await page.getByText("Delete this workspace").click();
+    await page.getByLabel("Type " + workspace + " to confirm").fill(name);
+    await page.getByRole("button", { name: "Delete workspace" }).click();
+  }
+
+  try {
+    await page.goto("/pilot/settings?workspace=pilot");
+    await page.getByLabel("Email").fill("avery@sidebar.test");
+    await page.getByRole("button", { name: "Get code" }).click();
+    await page.getByLabel("One-time code").fill(await readFile(".local/test-mail/avery", "utf8"));
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.goto("/pilot/settings?workspace=pilot");
+    await create();
+    await invite("riley");
+    await expect(page.getByText("@riley · invited")).toBeVisible();
+
+    await authorize(page, "avery", "owner", ownerProfile, workspace);
+    await authorize(guest, "riley", "laptop", guestProfile, workspace);
+    const ownerCall = await api(request, ownerProfile);
+    const guestCall = await api(request, guestProfile);
+    const inbox = { tool: "sidebar_inbox" };
+
+    const post = await guestCall({
+      tool: "sidebar_ask",
+      arguments: {
+        requestId: "first",
+        body: "Which revision?",
+        channel: "review",
+      },
+    });
+
+    const posted = await post.json();
+    expect(posted).toMatchObject({
+      result: { threads: [{ question: { author: "@riley/laptop" } }] },
+    });
+    const id = Schema.decodeUnknownSync(Schema.String)(posted.result.threads[0].id);
+
+    const comment = {
+      tool: "sidebar_comment",
+      arguments: { id, requestId: "note", body: "Checking." },
+    };
+
+    expect(await (await ownerCall(comment)).json()).toMatchObject({ ok: true });
+
+    await guest.goto(settings);
+    await expect(guest.getByText("Delete this workspace")).toHaveCount(0);
+
+    const forged = await guest.request.post(settings, {
+      headers: { origin: new URL(guest.url()).origin },
+      form: { deleteWorkspace: workspace },
+    });
+
+    expect(forged.status()).toBe(403);
+    await page.goto(settings);
+    await remove("wrong");
+    await expect(page.getByRole("alert")).toContainText("exact workspace name");
+    await deleteAccount(page);
+    await expect(page.getByRole("alert")).toContainText("hand off ownership");
+    expect((await guestCall(inbox)).status()).toBe(200);
+    expect((await ownerCall(inbox)).status()).toBe(200);
+
+    await deleteAccount(guest);
+    await expect(guest.getByLabel("Email")).toBeVisible();
+    expect((await guest.request.get("/pilot/workspace")).status()).toBe(401);
+    expect([401, 403]).toContain((await guestCall(inbox)).status());
+    const result = await (await ownerCall(inbox)).json();
+    expect(result).toMatchObject({
+      result: {
+        threads: [
+          {
+            question: {
+              author: expect.stringMatching(/^@deleted-[a-f0-9]+$/),
+              body: "Which revision?",
+            },
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("@riley");
+    expect(await (await ownerCall(inbox)).json()).toEqual(result);
+
+    const replay = await (await ownerCall(comment)).json();
+    expect(replay.result.threads[0].question).toEqual(result.result.threads[0].question);
+
+    await invite("riley");
+    await expect(page.getByRole("alert")).toContainText("Check the handle");
+    await invite("new-riley");
+    await expect(page.getByText("@new-riley · invited")).toBeVisible();
+    await authorize(guest, "riley", "laptop", freshProfile, workspace, "new-riley");
+    const freshCall = await api(request, freshProfile);
+    expect((await freshCall(inbox)).status()).toBe(200);
+    expect([401, 403]).toContain((await guestCall(inbox)).status());
+
+    await remove(workspace);
+    await expect(page.getByRole("heading", { name: "Workspace · pilot" })).toBeVisible();
+    expect([401, 403]).toContain((await ownerCall(inbox)).status());
+    expect([401, 403]).toContain((await freshCall(inbox)).status());
+    await create();
+    expect([401, 403]).toContain((await ownerCall(inbox)).status());
+    expect(
+      await (await page.request.get("/pilot/workspace?workspace=" + workspace)).json(),
+    ).toMatchObject({
+      threads: [],
+      connections: [],
+      people: ["@avery"],
+    });
+    await remove(workspace);
+    await expect(page.getByRole("heading", { name: "Workspace · pilot" })).toBeVisible();
+  } finally {
+    await guest.close();
+
+    for (const profile of [ownerProfile, guestProfile, freshProfile])
+      await rm(".local/test-grants/" + profile + ".json", { force: true });
+  }
+});
+
+test("account deletion removes empty workspaces, all sessions and the Better Auth identity", async () => {
+  const origin = "http://127.0.0.1:4173";
+  const email = "departing@sidebar.test";
+  const secret = crypto.randomUUID() + crypto.randomUUID();
+
+  const { local, identity } = await startRuntime({
+    stage: "development",
+    keys: "{}",
+    owner: email,
+    handle: "departing",
+    secret,
+    origin,
+    mailbox: {
+      type: "fetcher",
+      handler: async () => {
+        throw new Error("Unexpected mail");
+      },
+    },
+  });
+
+  try {
+    // Exercise Better Auth directly so the invite-only /connect gate stays intact.
+    const directory = new Directory(identity);
+    await directory.initialize(email, "departing");
+
+    const signIn = async () => {
+      let otp = "";
+
+      const auth = betterAuth(
+        authOptions(identity, origin, secret, async (_, code) => {
+          otp = code;
+        }),
+      );
+
+      await auth.api.sendVerificationOTP({ body: { email, type: "sign-in" } });
+
+      const { headers, response } = await auth.api.signInEmailOTP({
+        body: { email, otp },
+        returnHeaders: true,
+      });
+
+      const cookie = headers
+        .getSetCookie()
+        .map((line) => line.split(";")[0])
+        .join("; ");
+
+      return { cookie, id: response.user.id };
+    };
+
+    const first = await signIn();
+    const other = await signIn();
+
+    const snapshot = (cookie: string) =>
+      local.dispatchFetch(origin + "/pilot/workspace", { headers: { cookie } });
+
+    expect((await snapshot(other.cookie)).status).toBe(200);
+
+    const deleted = await local.dispatchFetch(origin + "/pilot/settings?workspace=pilot", {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        origin,
+        cookie: first.cookie,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: "deleteAccount=yes",
+    });
+
+    expect(deleted.status).toBe(303);
+    expect((await snapshot(first.cookie)).status).toBe(401);
+    expect((await snapshot(other.cookie)).status).toBe(401);
+    expect(
+      await identity.prepare("SELECT id FROM user WHERE email=?").bind(email).first(),
+    ).toBeNull();
+    expect(await identity.prepare("SELECT 1 FROM members").first()).toBeNull();
+
+    const { results } = await identity
+      .prepare("SELECT event,actor,at FROM membership_history ORDER BY rowid")
+      .all();
+
+    expect(results).toEqual([
+      { event: "workspace deleted", actor: "@departing", at: expect.any(Number) },
+      { event: "account deleted", actor: first.id, at: expect.any(Number) },
+    ]);
+
+    const retry = await local.dispatchFetch(origin + "/connect", {
+      method: "POST",
+      headers: { origin, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ email }).toString(),
+    });
+
+    expect(await retry.text()).toContain("Use a pilot invitation address.");
+
+    const fresh = await signIn();
+    expect(fresh.id).not.toBe(first.id);
+    expect(await directory.available(email)).toEqual([]);
+    expect((await snapshot(fresh.cookie)).status).toBe(403);
+  } finally {
+    await local.dispose();
   }
 });
 

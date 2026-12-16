@@ -9,14 +9,31 @@ export const Email = Schema.String.check(
 export const TestEmail = Email.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,31}@sidebar\.test$/));
 export const WorkspaceName = Name.check(Schema.makeFilter((name) => name !== "demo"));
 
+const NewAddress = Person.check(
+  Schema.makeFilter((address) => !/^@deleted-[a-f0-9]{16}$/.test(address)),
+);
+
 const Member = Schema.Struct({
   space: WorkspaceName,
+  instance: Schema.String,
   address: Person,
   role: Schema.Literals(["owner", "member"]),
   state: Schema.Literals(["active", "invited", "removed"]),
 });
 
 export type Member = typeof Member.Type;
+
+export const DeletionPlan = Schema.TaggedUnion({
+  SoleOwner: { space: WorkspaceName },
+  Ready: { empty: Schema.Array(Member), retained: Schema.Array(Member) },
+});
+
+// A reused name must never route to an earlier object, even during concurrent requests.
+// Existing installations keep their original object names until the first deletion.
+const instance = `COALESCE((SELECT space || ':' || target FROM membership_history h
+  WHERE h.space=members.space AND event='workspace deleted' ORDER BY rowid DESC LIMIT 1), space)`;
+
+const fields = `space,address,role,state,${instance} AS instance`;
 
 const Invitation = Schema.Struct({
   space: WorkspaceName,
@@ -33,6 +50,18 @@ const parseEntry = Schema.decodeUnknownSync(
 );
 
 const parseMember = Schema.decodeUnknownSync(Member);
+
+const parseOwnership = Schema.decodeUnknownSync(
+  Schema.Struct({
+    ...Member.fields,
+    coowner: Schema.Literals([0, 1]),
+    shared: Schema.Literals([0, 1]),
+  }),
+);
+
+const otherMembers = `SELECT 1 FROM members other WHERE other.space=members.space
+  AND other.email!=members.email AND other.state='active'`;
+
 const parseAddress = Schema.decodeUnknownSync(Schema.Struct({ address: Person }));
 const parseName = Schema.decodeUnknownSync(Schema.Struct({ name: Name }));
 const inviteTime = 7 * 24 * 60 * 60 * 1000;
@@ -57,13 +86,14 @@ export class Directory {
   }
 
   async initialize(email: string, handle: string) {
-    const used = await this.db.prepare("SELECT 1 FROM members WHERE space='pilot' LIMIT 1").first();
+    if (!Schema.is(NewAddress)("@" + handle)) return;
 
-    if (used) return;
-
+    // Bootstrap once. Signing in after deletion must not silently restore the pilot.
     await this.db
       .prepare(
-        "INSERT OR IGNORE INTO members VALUES ('pilot', ?, ?, 'owner','active','installation',?)",
+        `INSERT OR IGNORE INTO members SELECT 'pilot', ?, ?, 'owner','active','installation',?
+         WHERE NOT EXISTS (SELECT 1 FROM members WHERE space='pilot')
+           AND NOT EXISTS (SELECT 1 FROM membership_history WHERE space='pilot' AND event='workspace deleted')`,
       )
       .bind(email, "@" + handle, Date.now())
       .run();
@@ -72,7 +102,7 @@ export class Directory {
   async available(email: string) {
     const { results } = await this.db
       .prepare(
-        "SELECT space,address,role,state,invitedBy,updated FROM members WHERE email=? AND (state='active' OR (state='invited' AND updated>?)) ORDER BY space!='pilot',space",
+        `SELECT ${fields},invitedBy,updated FROM members WHERE email=? AND (state='active' OR (state='invited' AND updated>?)) ORDER BY space!='pilot',space`,
       )
       .bind(email, Date.now() - inviteTime)
       .all();
@@ -104,7 +134,7 @@ export class Directory {
   async resolve(grant: { subject: string; email: string; clientId: string }, legacy: boolean) {
     const row = await this.db
       .prepare(
-        `SELECT space,address,role,state FROM members
+        `SELECT ${fields} FROM members
        WHERE email=? AND state='active' AND space=COALESCE(
          (SELECT space FROM agent_spaces WHERE subject=? AND client=?),?)`,
       )
@@ -168,7 +198,7 @@ export class Directory {
 
     const { results } = await this.db
       .prepare(
-        "SELECT space,address,role,state FROM members WHERE space=? AND state!='removed' ORDER BY role DESC,address",
+        `SELECT ${fields} FROM members WHERE space=? AND state!='removed' ORDER BY role DESC,address`,
       )
       .bind(member.space)
       .all();
@@ -184,7 +214,7 @@ export class Directory {
 
   /** Both self-service and existing owners share one atomic creation budget. */
   async create(email: string, space: string, address: string) {
-    if (space === "pilot" || !Schema.is(WorkspaceName)(space) || !Schema.is(Person)(address))
+    if (space === "pilot" || !Schema.is(WorkspaceName)(space) || !Schema.is(NewAddress)(address))
       return "unavailable";
 
     const now = Date.now();
@@ -216,18 +246,22 @@ export class Directory {
   }
 
   async invite(member: Member, email: string, address: string) {
-    if (member.role !== "owner" || !Schema.is(Email)(email) || !Schema.is(Person)(address))
+    if (member.role !== "owner" || !Schema.is(Email)(email) || !Schema.is(NewAddress)(address))
       return false;
     const { space } = member;
 
     const entry = await this.db
       .prepare(
         `INSERT OR IGNORE INTO members SELECT ?,?,?,'member','invited',?,?
-         WHERE (SELECT COUNT(*) FROM members WHERE space=? AND state!='removed')<?
+         WHERE (SELECT COUNT(*) FROM members WHERE space=?1 AND state!='removed')<?6
+         AND EXISTS (SELECT 1 FROM members WHERE space=?1 AND address=?4 AND state='active'
+           AND role='owner' AND ${instance}=?7)
+         AND NOT EXISTS (SELECT 1 FROM membership_history WHERE space=?1 AND event='handle retired'
+           AND actor=?3 AND target=?7)
        ON CONFLICT(space,email) DO UPDATE SET updated=excluded.updated,state='invited'
          WHERE address=excluded.address AND role='member' AND state!='active'`,
       )
-      .bind(space, email, address, member.address, Date.now(), space, limits.members)
+      .bind(space, email, address, member.address, Date.now(), limits.members, member.instance)
       .run();
 
     if (!entry.meta.changes) return false;
@@ -271,6 +305,119 @@ export class Directory {
       .run();
 
     return result.meta.changes === 1;
+  }
+
+  /** Include withdrawn memberships so a former member's earlier posts are also anonymized. */
+  async deletionPlan(email: string) {
+    const { results } = await this.db
+      .prepare(
+        `SELECT ${fields},
+       EXISTS(${otherMembers} AND other.role='owner') AS coowner,
+       EXISTS(${otherMembers}) AS shared
+       FROM members WHERE email=?`,
+      )
+      .bind(email)
+      .all();
+
+    const empty: Member[] = [];
+    const retained: Member[] = [];
+
+    for (const row of results) {
+      const { coowner, shared, ...member } = parseOwnership(row);
+
+      if (member.role === "owner" && member.state === "active" && coowner === 0) {
+        if (shared === 1) return DeletionPlan.cases.SoleOwner.make({ space: member.space });
+        empty.push(member);
+      } else retained.push(member);
+    }
+
+    return DeletionPlan.cases.Ready.make({ empty, retained });
+  }
+
+  /** Withdraw pending invitations before wiping an empty workspace. If someone has
+   * already joined since the account check, preserve the workspace instead. */
+  async confirmEmpty(member: Member, email: string) {
+    const empty = `SELECT space FROM members WHERE space=? AND email=? AND role='owner'
+      AND state='active' AND ${instance}=? AND NOT EXISTS (${otherMembers})`;
+
+    const [, owner] = await this.db.batch([
+      this.db
+        .prepare(`DELETE FROM members WHERE state='invited' AND space IN (${empty})`)
+        .bind(member.space, email, member.instance),
+      this.db.prepare(empty).bind(member.space, email, member.instance),
+    ]);
+
+    return owner?.results.length === 1;
+  }
+
+  /** The audit survives deleteAll and gives the next workspace a fresh object key. */
+  async deleteWorkspace(member: Member, subject: string) {
+    const key = crypto.randomUUID();
+    const { space, address } = member;
+
+    // All deletes depend on this batch winning the owner and instance check.
+    const audit = this.db
+      .prepare(
+        `INSERT INTO membership_history SELECT space,address,'workspace deleted',?,?
+       FROM members WHERE space=? AND address=? AND role='owner' AND state='active'
+       AND email=(SELECT email FROM user WHERE id=?) AND ${instance}=?`,
+      )
+      .bind(key, Date.now(), space, address, subject, member.instance);
+
+    const scoped = (sql: string) =>
+      this.db
+        .prepare(
+          `${sql} AND EXISTS (SELECT 1 FROM membership_history WHERE space=?1 AND event='workspace deleted' AND target=?2)`,
+        )
+        .bind(space, key);
+
+    const grants = "SELECT subject,client FROM agent_spaces WHERE space=?1";
+
+    const [result] = await this.db.batch([
+      audit,
+      scoped(`DELETE FROM oauthAccessToken WHERE (userId,clientId) IN (${grants})`),
+      scoped(`DELETE FROM oauthRefreshToken WHERE (userId,clientId) IN (${grants})`),
+      scoped(`DELETE FROM oauthConsent WHERE (userId,clientId) IN (${grants})`),
+      scoped(`DELETE FROM verification WHERE CASE WHEN json_valid(value) THEN
+        (json_extract(value,'$.userId'),json_extract(value,'$.query.client_id')) IN (${grants}) END`),
+      scoped("DELETE FROM agent_spaces WHERE space=?1"),
+      scoped("DELETE FROM rooms WHERE space=?1"),
+      scoped("DELETE FROM members WHERE space=?1"),
+    ]);
+
+    return result?.meta.changes === 1;
+  }
+
+  /** User foreign keys cascade to sessions, linked accounts, OAuth tokens and consent. */
+  async deleteAccount(subject: string, email: string) {
+    // Recheck ownership in the same transaction in case two co-owners leave together.
+    const allowed = `EXISTS (SELECT 1 FROM user WHERE id=?1 AND email=?2)
+      AND NOT EXISTS (SELECT 1 FROM members WHERE email=?2 AND role='owner' AND state='active'
+        AND NOT EXISTS (${otherMembers} AND other.role='owner'))`;
+
+    const [audit] = await this.db.batch([
+      this.db
+        .prepare(
+          `INSERT INTO membership_history SELECT '',?1,'account deleted','',?3 WHERE ${allowed}`,
+        )
+        .bind(subject, email, Date.now()),
+      // Other people's wake policies may still trust this handle. Never give it to a new account.
+      this.db
+        .prepare(`INSERT INTO membership_history SELECT space,address,'handle retired',${instance},?3
+        FROM members WHERE email=?2 AND ${allowed}`)
+        .bind(subject, email, Date.now()),
+      this.db
+        .prepare(`DELETE FROM agent_spaces WHERE subject=?1 AND ${allowed}`)
+        .bind(subject, email),
+      this.db
+        .prepare(`DELETE FROM verification WHERE (identifier='sign-in-otp-' || ?2 OR
+        CASE WHEN json_valid(value) THEN json_extract(value,'$.userId')=?1 END) AND ${allowed}`)
+        .bind(subject, email),
+      this.db.prepare(`DELETE FROM members WHERE email=?2 AND ${allowed}`).bind(subject, email),
+      this.db.prepare(`DELETE FROM user WHERE id=?1 AND ${allowed}`).bind(subject, email),
+    ]);
+
+    return audit?.meta.changes === 1;
   }
 
   /** Guarded writes run in the same D1 transaction and use changes() to follow the charge. */
