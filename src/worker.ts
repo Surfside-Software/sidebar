@@ -498,19 +498,22 @@ export class Workspace extends DurableObject {
 
     if (!grant || !Schema.is(Address)(grant.address)) return denied("Access denied", 403);
 
-    if (
-      input.kind === "view" ||
-      input.kind === "event" ||
-      input.kind === "wake" ||
-      input.kind === "presence"
-    ) {
+    if (input.kind === "view") {
       const connections = this.connections();
 
       if (!connections.some((entry) => entry.enabled && entry.client === grant.address))
         return denied("Access denied", 403);
 
-      if (input.kind === "view")
-        return Response.json(this.view(grant.address, now, context, connections));
+      return Response.json(this.view(grant.address, now, context, connections));
+    }
+
+    if (input.kind === "event" || input.kind === "wake" || input.kind === "presence") {
+      if (
+        !this.sql
+          .exec("SELECT 1 FROM connections WHERE client=? AND enabled=1", grant.address)
+          .toArray().length
+      )
+        return denied("Access denied", 403);
 
       if (input.kind === "presence") {
         if (this.preferences(grant.address).notices) this.wake.live(grant.address, now);
