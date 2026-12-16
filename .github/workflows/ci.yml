@@ -25,6 +25,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
+          # A cache saved on GitHub restores without the bun binary on Skipbox.
+          no-cache: ${{ matrix.os == 'ubuntu-24.04' && !!vars.CI_RUNNER }}
       - uses: pnpm/action-setup@v6
       - run: pnpm install --frozen-lockfile
       - run: pnpm effect:setup
