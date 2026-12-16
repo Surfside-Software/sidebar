@@ -110,51 +110,47 @@ export class WakeStore {
     );
   }
 
-  status(client: string, now: number): WakeStatus | undefined {
-    const config = this.config(client);
-
-    if (!config) return;
-    const { id, state, policy, reason, updated } = config;
-
-    const waiting = reason === "Draft awaiting review";
-
-    const pending =
-      waiting &&
+  private pendingDraft(client: string, now: number) {
+    return (
       this.sql
         .exec(
           "SELECT 1 FROM wake_runs WHERE client=? AND state='draft' AND until>? LIMIT 1",
           client,
           now,
         )
-        .toArray().length;
+        .toArray().length > 0
+    );
+  }
+
+  private policyStatus(client: string, now: number) {
+    const config = this.config(client);
+
+    if (!config) return;
+    const { id, state, policy, reason, updated } = config;
 
     return {
       id,
       state,
       policy,
-      reason: waiting && !pending ? "Draft expired" : reason,
+      reason:
+        reason === "Draft awaiting review" && !this.pendingDraft(client, now)
+          ? ("Draft expired" as const)
+          : reason,
       updated,
-      ...this.usage(person(client), now),
     };
+  }
+
+  status(client: string, now: number): WakeStatus | undefined {
+    const status = this.policyStatus(client, now);
+
+    return status && { ...status, ...this.usage(person(client), now) };
   }
 
   /** Read-only wake projection for the terminal viewer. Never mutates storage. */
   viewStatus(client: string, now: number): WakeView | undefined {
-    const config = this.config(client);
+    const status = this.policyStatus(client, now);
 
-    if (!config) return;
-    const { id, state, policy, reason, updated } = config;
-    const waiting = reason === "Draft awaiting review";
-
-    const pending =
-      waiting &&
-      this.sql
-        .exec(
-          "SELECT 1 FROM wake_runs WHERE client=? AND state='draft' AND until>? LIMIT 1",
-          client,
-          now,
-        )
-        .toArray().length;
+    if (!status) return;
 
     const usage = decodeUsage(
       this.sql
@@ -168,14 +164,7 @@ export class WakeStore {
         .one(),
     );
 
-    return wakeView({
-      id,
-      state,
-      policy,
-      reason: waiting && !pending ? "Draft expired" : reason,
-      updated,
-      ...usage,
-    });
+    return wakeView({ ...status, ...usage });
   }
 
   reviewed(review: typeof Review.Type, now: number) {
@@ -191,16 +180,7 @@ export class WakeStore {
     if (!row || !Schema.is(Address)(row.client)) return;
     const status = this.config(row.client);
 
-    if (
-      status?.state === "on" &&
-      !this.sql
-        .exec(
-          "SELECT 1 FROM wake_runs WHERE client=? AND state='draft' AND until>? LIMIT 1",
-          row.client,
-          now,
-        )
-        .toArray().length
-    )
+    if (status?.state === "on" && !this.pendingDraft(row.client, now))
       this.note(
         row.client,
         review.decision === "approve" ? "Draft approved" : "Draft discarded",
