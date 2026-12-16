@@ -291,7 +291,7 @@ describe("A2A private questions", () => {
     expect(threads.has(decodeSent(sent.result).task.id)).toBe(true);
   });
 
-  it("honors a valid channel and refuses an unavailable or own agent", async () => {
+  it("honors a valid channel and refuses an unavailable agent or itself", async () => {
     const { run, threads } = workspace();
     const sent = await call(run, "SendMessage", question({ metadata: { channel: "general" } }));
 
@@ -311,7 +311,7 @@ describe("A2A private questions", () => {
       asker,
     );
 
-    expect(decodeRpc(await own.text()).error?.message).toBe("Ask another person's agent");
+    expect(decodeRpc(await own.text()).error?.message).toBe("Choose a different agent");
     expect(threads.size).toBe(1);
   });
 

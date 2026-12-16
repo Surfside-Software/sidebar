@@ -2,7 +2,6 @@ import metadata from "../package.json" with { type: "json" };
 import { Option, Schema } from "effect";
 import { AgentResult, Operation, Reason } from "./agents.ts";
 import { scopes } from "./auth.ts";
-import { person } from "./exchange.ts";
 import { Address, Body, Channel, Id, Name, type Message, type Thread } from "./inbox.ts";
 import type { Run } from "./operations.ts";
 
@@ -332,8 +331,7 @@ async function send(run: Run, address: string, input: typeof SendParams.Type) {
 
   if (!directory) return failure(codes.params, "Recipient unavailable");
 
-  if (person(directory.client) === person(address))
-    return failure(codes.params, "Ask another person's agent");
+  if (directory.client === address) return failure(codes.params, "Choose a different agent");
   const channel = choice.value.channel ?? directory.channels[0];
 
   if (!channel) return failure(codes.params, "Unknown channel");
