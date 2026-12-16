@@ -268,8 +268,12 @@ export function visibleThreads(model: ViewerModel): ReadonlyArray<Thread> {
 export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
   if (!model.snapshot) return [];
   const items: ActivityItem[] = [];
+  const threadIds = new Set<string>();
 
   for (const thread of model.snapshot.threads) {
+    const threadId = thread.id;
+    threadIds.add(threadId);
+
     for (const event of traceEvents(thread)) {
       items.push({
         time: event.time,
@@ -278,7 +282,7 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
         scope: "#" + thread.channel,
         summary: event.detail,
         detail: event.detail,
-        threadId: thread.id,
+        threadId,
         ...(event.source ? { source: event.source } : undefined),
         ...(event.additionalSources ? { additionalSources: event.additionalSources } : undefined),
       });
@@ -295,7 +299,7 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
         detail: draft
           ? draft.body + "\n\nReview and approve or discard in the web inspector."
           : "A private draft is awaiting review by its author.",
-        threadId: thread.id,
+        threadId,
         ...(draft?.source ? { source: draft.source } : undefined),
         ...(draft?.additionalSources ? { additionalSources: draft.additionalSources } : undefined),
       });
@@ -310,13 +314,13 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
         scope: "#" + thread.channel,
         summary: "Draft awaiting review by " + person(other.client),
         detail: "Another participant has a private draft awaiting their review.",
-        threadId: thread.id,
+        threadId,
       });
     }
   }
 
   for (const entry of model.snapshot.wakeActivity) {
-    const linked = model.snapshot.threads.some((thread) => thread.id === entry.target);
+    const linked = threadIds.has(entry.target);
     items.push({
       time: entry.time,
       action: "Wake · " + entry.action,

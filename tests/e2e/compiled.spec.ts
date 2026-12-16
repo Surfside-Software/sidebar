@@ -189,6 +189,26 @@ test("read-only view endpoint enforces isolation, hides private drafts, omits ap
     expect((await once(hook, "close"))[0]).toBe(0);
     expect(hookOut).toContain(dmId);
 
+    // The same agent reads as the person on the DM and as itself on an internal question.
+    const laptop = await pilot.pair("sam", "laptop", sam.page);
+
+    const [internal] = (
+      await laptop.call("ask", {
+        to: "@sam/desk",
+        channel: "review",
+        body: "Question for the other agent",
+        requestId: "view-internal",
+      })
+    ).threads;
+
+    if (!internal) throw new Error("Missing internal question");
+    await sam.call("read", { id: dmId });
+    const afterRead = parseView(await (await samView()).text());
+    expect(afterRead.unread).not.toContain(dmId);
+    expect(afterRead.unread).toContain(internal.id);
+    await sam.call("read", { id: internal.id });
+    expect(parseView(await (await samView()).text()).unread).not.toContain(internal.id);
+
     // Revoking the grant immediately blocks GET /api/v1/view.
     await sam.manage({ client: "@sam/desk", enabled: false });
     expect((await samView()).status).toBe(403);
