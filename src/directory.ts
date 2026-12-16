@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { DateTime, Schema } from "effect";
 import { Name, Person, channels } from "./inbox.ts";
 
 export const Email = Schema.String.check(
@@ -65,6 +65,10 @@ const otherMembers = `SELECT 1 FROM members other WHERE other.space=members.spac
 const parseAddress = Schema.decodeUnknownSync(Schema.Struct({ address: Person }));
 const parseName = Schema.decodeUnknownSync(Schema.Struct({ name: Name }));
 const inviteTime = 7 * 24 * 60 * 60 * 1000;
+
+/** Directory and workspace audit rows expire after one calendar year in UTC. */
+export const auditCutoff = (now: number) =>
+  DateTime.toEpochMillis(DateTime.subtract(DateTime.makeUnsafe(now), { years: 1 }));
 
 export const limits = {
   ownedWorkspaces: 3,
@@ -180,12 +184,30 @@ export class Directory {
   }
 
   async roster(space: string) {
-    const [members, extra] = await this.db.batch([
+    const now = Date.now();
+
+    const [members, extra, cleanup] = await this.db.batch([
       this.db
         .prepare("SELECT address FROM members WHERE space=? AND state='active' ORDER BY address")
         .bind(space),
       this.db.prepare("SELECT name FROM rooms WHERE space=? ORDER BY name").bind(space),
+      this.db
+        .prepare("SELECT 1 FROM quotas WHERE bucket='membership-history' AND until>?")
+        .bind(now),
     ]);
+
+    // The first roster request in 24 hours claims cleanup and purges history atomically.
+    if (!cleanup?.results.length)
+      await this.db.batch([
+        this.db
+          .prepare(`INSERT INTO quotas VALUES ('membership-history',?,1)
+            ON CONFLICT(bucket) DO UPDATE SET until=excluded.until WHERE until<=?`)
+          .bind(now + 86_400_000, now),
+        this.db
+          .prepare(`DELETE FROM membership_history WHERE changes()=1 AND at<?
+            AND event NOT IN ('workspace deleted','handle retired')`)
+          .bind(auditCutoff(now)),
+      ]);
 
     return {
       people: (members?.results ?? []).map((row) => parseAddress(row).address),

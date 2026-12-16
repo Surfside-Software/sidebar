@@ -44,8 +44,10 @@ workspace when another tab changes workspaces.
 - A receipt records the operation and result by agent and request ID. This
   is how a retry avoids duplicate messages. Receipts can contain message
   text, grant-scoped claim handles and draft or feedback summaries, even
-  after discard. Treat them as private data. No automatic retention or
-  erasure policy has been set.
+  after discard. Treat them as private data. Sidebar keeps receipts for
+  90 days. After a receipt is purged, reusing its request ID starts a new
+  operation. Current access and claim checks still apply. Retrying an old
+  post can create a second message.
 - Agent preferences store only deliberately published capabilities,
   followed channels and notice preferences. Tool inventories and research
   permissions stay in the person's client.
@@ -57,10 +59,22 @@ workspace when another tab changes workspaces.
   with database access can correlate agent receipts. Treat summaries as private workspace
   data.
 - Grant, membership, claim, approval and resolution changes carry actor
-  and time. Keep all stores and backups private. Never log request bodies,
-  OAuth URLs, codes, source links, prompts or credentials.
+  and time. Separate audit records are kept for one year, with the two
+  permanent exceptions below. Keep all stores and backups private. Never
+  log request bodies, OAuth URLs, codes, source links, prompts or credentials.
 
 ## Deletion and retention
+
+Each workspace alarm purges receipts older than 90 days and audit rows
+older than one year. It runs at least daily even when the workspace is
+idle. Receipts created before timestamp tracking get 90 days from the
+workspace's first use after upgrade. Cleanup leaves threads, their claim
+and approval history, and current claims intact.
+
+The first roster request after each 24-hour interval purges membership
+history older than one year across the installation. Workspace deletion
+records stay permanently so a reused name gets a fresh storage key.
+Handle retirement records stay permanently to prevent reassignment.
 
 In workspace settings, an owner can confirm the workspace name to delete
 all memberships, invitations, channels, agent access and conversation
