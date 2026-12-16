@@ -9,7 +9,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { workerRoutes } from "../src/hosting.ts";
+import { hosted, type Signup, workerRoutes } from "../src/hosting.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -24,7 +24,12 @@ type Settings = {
   directory?: string | undefined;
 } & (
   | { stage: "development"; keys: string; mailbox: MiniflareFetcherBinding }
-  | { stage: "standalone"; from: string; mailbox: MiniflareFetcherBinding }
+  | {
+      stage: "standalone";
+      signup?: typeof Signup.Type;
+      from: string;
+      mailbox: MiniflareFetcherBinding;
+    }
   | { stage: "staging" | "production"; from: string; outbox: string }
 );
 
@@ -74,6 +79,13 @@ export async function runtimeOptions(settings: Settings) {
             SIDEBAR_WEBHOOK_URLS: text(settings.webhookUrls ?? ""),
             SIDEBAR_OAUTH_REDIRECT_HOSTS: text(settings.oauthRedirectHosts ?? ""),
             SIDEBAR_HANDLE: text(settings.handle),
+            SIDEBAR_SIGNUP: text(
+              "outbox" in settings
+                ? hosted[settings.stage].signup
+                : settings.stage === "standalone"
+                  ? (settings.signup ?? "invite")
+                  : "invite",
+            ),
             SIDEBAR_OWNER: text(settings.owner),
             SIDEBAR_ORIGIN: text(settings.origin),
             PILOT_SECRET: text(settings.secret),

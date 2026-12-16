@@ -1,12 +1,13 @@
 import { Schema } from "effect";
 import { Email, TestEmail } from "./directory.ts";
 import { Name } from "./inbox.ts";
-import { hosted } from "./hosting.ts";
+import { hosted, Signup } from "./hosting.ts";
 
 const Config = Schema.Struct({
   APP_STAGE: Schema.Literals(["development", "staging", "production", "standalone"]),
   PILOT_SECRET: Schema.String.check(Schema.isMinLength(32)),
   SIDEBAR_OWNER: Email,
+  SIDEBAR_SIGNUP: Schema.optionalKey(Signup),
   SIDEBAR_HANDLE: Name,
   SIDEBAR_ORIGIN: Schema.String,
   SIDEBAR_FROM: Schema.optionalKey(Email),
@@ -24,6 +25,7 @@ export interface Installation {
   readonly origin: string;
   readonly oauthRedirectHosts: ReadonlySet<string>;
   readonly owner: string;
+  readonly signup: typeof Signup.Type;
   readonly handle: string;
   readonly secret: string;
   readonly send: (
@@ -81,6 +83,7 @@ export function installation(env: Bindings, url: URL): Installation | undefined 
         .filter(Boolean),
     ),
     owner: env.SIDEBAR_OWNER,
+    signup: env.SIDEBAR_SIGNUP ?? "invite",
     handle: env.SIDEBAR_HANDLE,
     secret: env.PILOT_SECRET,
     async send(email, content, code) {

@@ -3,6 +3,18 @@
 The same Worker and Effect UI run in both installations. Each installation
 has its own members, grants, evidence and feedback queues.
 
+## Signup policy
+
+Production defaults to `SIDEBAR_SIGNUP=open`. Anyone who verifies an email
+address can create a first workspace. **To stop self-service signup, set
+`SIDEBAR_SIGNUP=invite` in the production config and redeploy.** Existing
+members keep access and owners can still invite people. Staging always uses
+`invite`. Standalone defaults to `invite` and accepts `open` in its environment.
+
+In either mode, people must accept each invitation after signing in. One
+person can own up to three workspaces. The installation allows 200 new
+workspaces per day.
+
 ## Private staging
 
 [Staging](https://staging.sidebar.run/pilot) is an invite-only Cloudflare

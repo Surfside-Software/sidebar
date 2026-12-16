@@ -18,12 +18,28 @@ const Member = Schema.Struct({
 
 export type Member = typeof Member.Type;
 
+const Invitation = Schema.Struct({
+  space: WorkspaceName,
+  address: Person,
+  state: Schema.Literal("invited"),
+  invitedBy: Person,
+  updated: Schema.Int,
+});
+
+export type Invitation = typeof Invitation.Type;
+
+const parseEntry = Schema.decodeUnknownSync(
+  Schema.Union([Invitation, Schema.Struct({ ...Member.fields, state: Schema.Literal("active") })]),
+);
+
 const parseMember = Schema.decodeUnknownSync(Member);
 const parseAddress = Schema.decodeUnknownSync(Schema.Struct({ address: Person }));
 const parseName = Schema.decodeUnknownSync(Schema.Struct({ name: Name }));
 const inviteTime = 7 * 24 * 60 * 60 * 1000;
 
 export const limits = {
+  ownedWorkspaces: 3,
+  workspacesPerDay: 200,
   members: 25,
   channels: 32,
   grants: 100,
@@ -56,27 +72,33 @@ export class Directory {
   async available(email: string) {
     const { results } = await this.db
       .prepare(
-        "SELECT space,address,role,state FROM members WHERE email=? AND (state='active' OR (state='invited' AND updated>?)) ORDER BY space!='pilot',space",
+        "SELECT space,address,role,state,invitedBy,updated FROM members WHERE email=? AND (state='active' OR (state='invited' AND updated>?)) ORDER BY space!='pilot',space",
       )
       .bind(email, Date.now() - inviteTime)
       .all();
 
-    return results.map((row) => parseMember(row));
+    return results.map((row) => parseEntry(row));
   }
 
-  /** Called only after a verified email session. Expired or withdrawn invitations cannot be accepted. */
-  async enter(email: string) {
-    const rows = await this.available(email);
+  /** Match the exact offer the verified recipient saw, including its issue time. */
+  async respond(email: string, invitation: Invitation, decision: "accept" | "decline") {
+    const { space, address, updated } = invitation;
+    const now = Date.now();
+    const accept = decision === "accept";
 
-    if (!rows.some((member) => member.state === "invited")) return rows;
-    await this.db
-      .prepare(
-        "UPDATE members SET state='active',updated=? WHERE email=? AND state='invited' AND updated>?",
-      )
-      .bind(Date.now(), email, Date.now() - inviteTime)
-      .run();
+    const [change] = await this.db.batch([
+      this.db
+        .prepare(
+          `UPDATE members SET state=?,updated=?
+         WHERE space=? AND email=? AND address=? AND state='invited' AND updated=? AND updated>?`,
+        )
+        .bind(accept ? "active" : "removed", now, space, email, address, updated, now - inviteTime),
+      this.db
+        .prepare("INSERT INTO membership_history SELECT ?,?,?,?,? WHERE changes()=1")
+        .bind(space, address, accept ? "accepted" : "declined", address, now),
+    ]);
 
-    return this.available(email);
+    return change?.meta.changes === 1;
   }
 
   async resolve(grant: { subject: string; email: string; clientId: string }, legacy: boolean) {
@@ -160,22 +182,37 @@ export class Directory {
       .bind(member.space, member.address, event, target, Date.now());
   }
 
-  async create(member: Member, email: string, space: string) {
-    if (member.role !== "owner" || !Schema.is(WorkspaceName)(space)) return false;
+  /** Both self-service and existing owners share one atomic creation budget. */
+  async create(email: string, space: string, address: string) {
+    if (space === "pilot" || !Schema.is(WorkspaceName)(space) || !Schema.is(Person)(address))
+      return "unavailable";
 
-    const result = await this.db
-      .prepare(
-        `INSERT OR IGNORE INTO members SELECT ?,?,?,'owner','active',?,?
-        WHERE NOT EXISTS (SELECT 1 FROM members WHERE space=?) AND
-        (SELECT COUNT(DISTINCT space) FROM members)<20`,
-      )
-      .bind(space, email, member.address, member.address, Date.now(), space)
-      .run();
+    const now = Date.now();
+    const owned = "SELECT COUNT(*) FROM members WHERE email=? AND role='owner' AND state='active'";
 
-    if (!result.meta.changes) return false;
-    await this.history({ ...member, space }, "created", space).run();
+    const created = await this.allow("workspaces", limits.workspacesPerDay, 86_400_000, {
+      condition: `NOT EXISTS (SELECT 1 FROM members WHERE space=?) AND (${owned})<?`,
+      values: [space, email, limits.ownedWorkspaces],
+      statements: [
+        this.db
+          .prepare("INSERT INTO members SELECT ?,?,?,'owner','active',?,? WHERE changes()=1")
+          .bind(space, email, address, address, now),
+        this.db
+          .prepare("INSERT INTO membership_history SELECT ?,?,'created',?,? WHERE changes()=1")
+          .bind(space, address, space, now),
+      ],
+    });
 
-    return true;
+    if (created) return "created";
+
+    const count = await this.db.prepare(owned).bind(email).first<number>("COUNT(*)");
+
+    if (count !== null && count >= limits.ownedWorkspaces) return "owner-limit";
+
+    if (await this.db.prepare("SELECT 1 FROM members WHERE space=? LIMIT 1").bind(space).first())
+      return "unavailable";
+
+    return "daily-limit";
   }
 
   async invite(member: Member, email: string, address: string) {
@@ -236,8 +273,17 @@ export class Directory {
     return result.meta.changes === 1;
   }
 
-  /** Bound sign-in and unauthenticated registration work without storing addresses in quota keys. */
-  async allow(key: string, maximum: number, duration: number) {
+  /** Guarded writes run in the same D1 transaction and use changes() to follow the charge. */
+  async allow(
+    key: string,
+    maximum: number,
+    duration: number,
+    write?: {
+      condition: string;
+      values: readonly (string | number)[];
+      statements: readonly D1PreparedStatement[];
+    },
+  ) {
     const now = Date.now();
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
 
@@ -245,17 +291,19 @@ export class Directory {
       "",
     );
 
-    const row = await this.db
+    const charge = this.db
       .prepare(
-        `INSERT INTO quotas VALUES (?,?,1)
+        `INSERT INTO quotas SELECT ?,?,1 WHERE ${write?.condition ?? "1"}
        ON CONFLICT(bucket) DO UPDATE SET
          used=CASE WHEN until<=? THEN 1 ELSE used+1 END,
          until=CASE WHEN until<=? THEN excluded.until ELSE until END
-       RETURNING used`,
+       WHERE until<=? OR used<?`,
       )
-      .bind(bucket, now + duration, now, now)
-      .first("used");
+      .bind(bucket, now + duration, ...(write?.values ?? []), now, now, now, maximum);
 
-    return Schema.is(Schema.Int)(row) && row <= maximum;
+    if (!write) return (await charge.run()).meta.changes === 1;
+    const [result] = await this.db.batch([charge, ...write.statements]);
+
+    return result?.meta.changes === 1;
   }
 }

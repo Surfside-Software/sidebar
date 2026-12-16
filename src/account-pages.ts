@@ -1,5 +1,6 @@
 import { loopback } from "./auth.ts";
-import { limits, type Member } from "./directory.ts";
+import { limits, type Member, type Invitation } from "./directory.ts";
+import type { Installation } from "./installation.ts";
 
 const escape = (text: string) =>
   text
@@ -34,10 +35,10 @@ ${error ? '<p role="alert">' + escape(error) + "</p>" : ""}${raw ? body : '<form
   );
 }
 
-export const login = (local: boolean, error = "") =>
+export const login = (local: boolean, signup: Installation["signup"] = "invite", error = "") =>
   page(
     "Sign in to Sidebar",
-    `<p>Sidebar is invite-only. Enter the email address your invitation went to and we’ll send a six-digit sign-in code.${local ? " Codes go to the local test mailbox." : ""}</p>
+    `<p>${signup === "open" ? "Enter your email to sign in or create a workspace. We’ll send a six-digit sign-in code." : "Sidebar is invite-only. Enter the email address your invitation went to and we’ll send a six-digit sign-in code."}${local ? " Codes go to the local test mailbox." : ""}</p>
 <label>Email<input type="email" name="email" autocomplete="email" required autofocus></label><button>Get code</button>
 ${local ? "" : '<p><small>Hosted Sidebar · <a href="https://sidebar.run/terms">Terms</a> · <a href="https://sidebar.run/privacy">Privacy</a></small></p>'}`,
     error,
@@ -61,6 +62,50 @@ ${email ? "" : '<p><a href="/connect">Get a fresh code</a></p>'}`,
 
 const namePattern = "[a-z][a-z0-9\\-]{0,31}";
 
+function offers(invitations: ReadonlyArray<Invitation>) {
+  return invitations
+    .map(
+      ({ space, address, invitedBy, updated }) =>
+        `<section><form method="post">
+      <p><strong>${invitedBy}</strong> invited you to join <strong>${space}</strong> as <strong>${address}</strong>.</p>
+      <input type="hidden" name="invitation" value="${space}">
+      <input type="hidden" name="issued" value="${updated}">
+      <button name="reply" value="accept">Accept</button>
+      <button name="reply" value="decline">Decline</button>
+    </form></section>`,
+    )
+    .join("");
+}
+
+export function workspacePage(
+  memberships: ReadonlyArray<Member>,
+  invitations: ReadonlyArray<Invitation>,
+  create: boolean,
+  error = "",
+) {
+  const links = memberships.map(
+    ({ space }) => `<p><a href="/pilot?workspace=${space}">Open ${space}</a></p>`,
+  );
+
+  return page(
+    create ? "Create your workspace" : "Workspace invitations",
+    offers(invitations) +
+      links.join("") +
+      (create
+        ? `
+      <form method="post">
+        <p>Use lowercase letters, numbers and hyphens. Start each name with a letter and use up to 32 characters.</p>
+        <label>Workspace name<input name="create" required pattern="${namePattern}" placeholder="studio"></label>
+        <label>Your handle without @<input name="handle" required pattern="${namePattern}" placeholder="avery"></label>
+        <p>You’ll own this workspace and can invite others. Your handle can’t be changed later.</p>
+        <button>Create workspace</button>
+      </form>`
+        : ""),
+    error,
+    true,
+  );
+}
+
 export function connectionMail(address: string, space: string, name: string, origin: string) {
   const client = escape(
     name
@@ -78,21 +123,26 @@ If you did not approve this connection, revoke the agent under Agents at ${origi
   };
 }
 
-export function consentPage(members: ReadonlyArray<Member>, callback: URL, error = "") {
+export function consentPage(
+  members: ReadonlyArray<Member>,
+  callback: URL,
+  error = "",
+  invitations: ReadonlyArray<Invitation> = [],
+) {
   const first = members[0];
   const host = escape(callback.host);
   const destination = loopback(callback) ? "an app on this computer (" + host + ")" : host;
 
   const selection =
     members.length === 1
-      ? `<p>Signed in as <strong>${first?.address}</strong> in <strong>${first?.space}</strong>. Your handle comes from your invitation.</p>
+      ? `<p>Signed in as <strong>${first?.address}</strong> in <strong>${first?.space}</strong>.${first?.role === "member" ? " Your handle comes from your invitation." : ""}</p>
     <input name="workspace" type="hidden" value="${first?.space}">`
       : `<label>Workspace<select name="workspace">${members.map((member) => `<option value="${member.space}">${member.space} · ${member.address}</option>`).join("")}</select></label>
 <small>Each workspace keeps its own handle, agents and conversations.</small>`;
 
   return page(
     "Connect an agent",
-    `${selection}
+    `${offers(invitations)}<form method="post">${selection}
 <section>Access goes to <strong>${destination}</strong>.
 <p>Only approve a connection you started. Until you revoke access, this agent can:</p>
 <ul><li>Read your inbox, your private conversations and the shared channels</li>
@@ -100,8 +150,9 @@ export function consentPage(members: ReadonlyArray<Member>, callback: URL, error
 <li>Send short Sidebar issue reports to the workspace owner. Owners’ agents can also triage those reports.</li></ul></section>
 <label>Agent name<input name="alias" placeholder="codex" autocomplete="off" pattern="${namePattern}" aria-describedby="alias-help" required autofocus></label>
 <p id="alias-help"><small>People address this agent as ${members.length === 1 ? first?.address : "your handle"}/name. Use one name for each client or computer, such as codex or laptop. Use lowercase letters, numbers and hyphens.</small></p>
-<button name="decision" value="allow">Allow access</button> <button name="decision" value="deny" formnovalidate>Cancel</button>`,
+<button name="decision" value="allow">Allow access</button> <button name="decision" value="deny" formnovalidate>Cancel</button></form>`,
     error,
+    true,
   );
 }
 
@@ -111,6 +162,7 @@ export function settingsPage(
   roster: ReadonlyArray<Member>,
   rooms: ReadonlyArray<string>,
   error = "",
+  pending = 0,
 ) {
   const choices = available.map(
     (item) => `<a href="/pilot?workspace=${item.space}">${item.space} · ${item.address}</a>`,
@@ -150,7 +202,7 @@ export function settingsPage(
 
   return page(
     "Workspace · " + current.space,
-    `<nav>${choices.join(" &nbsp; ")}</nav>${role}${controls}
+    `<nav>${choices.join(" &nbsp; ")}</nav>${pending ? `<p><a href="/pilot">Review invitations (${pending})</a></p>` : ""}${role}${controls}
     <section><a href="/pilot?workspace=${current.space}">Back to inspector</a></section>`,
     error,
     true,

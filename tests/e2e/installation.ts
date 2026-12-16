@@ -77,6 +77,9 @@ export function workstation(
           await view.getByRole("button", { name: "Sign in" }).click();
         }
 
+        const accept = view.getByRole("button", { name: "Accept", exact: true });
+
+        if (await accept.count()) await accept.click();
         await view.getByLabel("Agent name").fill(agent);
         await view.getByRole("button", { name: "Allow access" }).click();
         await view.waitForURL(origin + "/?pilot");
