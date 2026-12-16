@@ -66,6 +66,7 @@ export async function runtimeOptions(settings: Settings) {
             modules: Object.fromEntries(modules),
           },
           env: {
+            ASSETS: { type: "assets" },
             IDENTITY: { type: "d1", id: "sidebar-identity" },
             WORKSPACES: { type: "durable-object", worker: "sidebar", exportName: "Workspace" },
             APP_STAGE: text(settings.stage),
@@ -85,7 +86,7 @@ export async function runtimeOptions(settings: Settings) {
           assets: {
             directory: join(root, "dist/client"),
             hasUserWorker: true,
-            runWorkerFirst: workerRoutes,
+            runWorkerFirst: settings.stage === "production" || workerRoutes,
           },
         },
       },

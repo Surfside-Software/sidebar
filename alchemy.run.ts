@@ -13,10 +13,10 @@ const site = (stage: HostedStage) => {
     main: "src/worker.ts",
     domain:
       stage === "production"
-        ? { name: domain, redirects: ["sidebar.run", "www.sidebar.run"] }
+        ? { name: domain, aliases: [hosted.production.alias], redirects: ["www.sidebar.run"] }
         : domain,
     workersDev: { enabled: false, previewsEnabled: false },
-    assets: { runWorkerFirst: workerRoutes },
+    assets: { runWorkerFirst: stage === "production" || workerRoutes },
     env: {
       IDENTITY: Cloudflare.D1.Database("Identity", { migrations: "./migrations" }),
       WORKSPACES: Cloudflare.DurableObject("Workspace"),

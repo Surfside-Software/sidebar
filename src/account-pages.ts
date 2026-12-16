@@ -37,7 +37,8 @@ export const login = (local: boolean, error = "") =>
   page(
     "Sign in to Sidebar",
     `<p>Sidebar is invite-only. Enter the email address your invitation went to and we’ll send a six-digit sign-in code.${local ? " Codes go to the local test mailbox." : ""}</p>
-<label>Email<input type="email" name="email" autocomplete="email" required autofocus></label><button>Get code</button>`,
+<label>Email<input type="email" name="email" autocomplete="email" required autofocus></label><button>Get code</button>
+${local ? "" : '<p><small>Hosted Sidebar · <a href="https://sidebar.run/terms">Terms</a> · <a href="https://sidebar.run/privacy">Privacy</a></small></p>'}`,
     error,
   );
 
