@@ -164,7 +164,13 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     const member = await access(membership);
 
     const run = (operation: Operation) =>
-      member({ kind: "agent", owner: membership.address, clientId: grant.clientId, operation });
+      member({
+        kind: "agent",
+        owner: membership.address,
+        clientId: grant.clientId,
+        operation,
+        ...(a2a && Operation.guards.Read(operation) ? { taskRecipient: a2a.address } : {}),
+      });
 
     if (a2a)
       return a2a.card

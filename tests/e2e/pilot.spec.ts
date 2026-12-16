@@ -94,6 +94,10 @@ test("OAuth identities survive a shared gateway and live notices respect private
     await authorize(sam, "sam", "laptop", o);
     await authorize(maya, "maya", "desk", m);
     await expect(page.getByText("No exchanges yet.")).toBeVisible();
+    await page.reload();
+    await page.getByRole("button", { name: "People", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Copy a prompt to ask @sam/work" })).toBeVisible();
+    await page.getByRole("button", { name: "Inbox", exact: true }).click();
     // Advance the adapter's expiry time to exercise the real provider's refresh grant.
     const path = ".local/test-grants/" + a + ".json";
     const grant = Schema.decodeSync(Schema.fromJsonString(Stored))(await readFile(path, "utf8"));

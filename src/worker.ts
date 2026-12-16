@@ -112,6 +112,7 @@ const MemberRequest = Schema.Union([
     owner: Address,
     clientId: Schema.String,
     operation: Operation,
+    taskRecipient: Schema.optionalKey(Address),
   }),
 ]);
 
@@ -372,6 +373,12 @@ export class Workspace extends DurableObject {
         workspace: space,
         channels,
         admin,
+        people,
+        directory: this.connections().flatMap((entry) =>
+          entry.enabled && Schema.is(Address)(entry.client) && people.includes(person(entry.client))
+            ? [{ client: entry.client, capabilities: this.preferences(entry.client).capabilities }]
+            : [],
+        ),
         reports: admin ? this.queue.list() : undefined,
         pendingFeedback: this.queue.pending(owner),
         connections: this.connections().flatMap((entry) =>
@@ -453,7 +460,7 @@ export class Workspace extends DurableObject {
       return this.hooks.update(grant.address, input.operation, now);
     }
 
-    return this.agent(grant.address, input.operation, now, context);
+    return this.agent(grant.address, input.operation, now, context, input.taskRecipient);
   }
 
   /** Strictly read-only workspace snapshot for the live terminal viewer. Never mutates state. */
@@ -522,7 +529,13 @@ export class Workspace extends DurableObject {
     });
   }
 
-  private agent(client: Client, op: Operation, now: number, context?: typeof Context.Type) {
+  private agent(
+    client: Client,
+    op: Operation,
+    now: number,
+    context?: typeof Context.Type,
+    taskRecipient?: string,
+  ) {
     const admin = context?.admin ?? true;
     const channels = context?.channels ?? defaultChannels;
     this.sql.exec(
@@ -767,6 +780,10 @@ export class Workspace extends DurableObject {
     )
       return denied("Recipient unavailable");
     const record = "id" in op && !isSample(op.id) ? this.thread(op.id) : undefined;
+
+    // Check the A2A task audience before a Read can acknowledge a different conversation.
+    if (taskRecipient && (record?.question.author !== client || record.to !== taskRecipient))
+      return denied("Unknown question");
 
     const existing =
       record && visibleTo(record, client) ? forAgent(record, client, now) : undefined;
