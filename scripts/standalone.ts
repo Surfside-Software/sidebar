@@ -35,6 +35,7 @@ export async function standalone(
     from: config.SIDEBAR_FROM,
     secret: config.SIDEBAR_SECRET,
     webhookUrls: config.SIDEBAR_WEBHOOK_URLS ?? "",
+    oauthRedirectHosts: config.SIDEBAR_OAUTH_REDIRECT_HOSTS ?? "",
     mailbox: {
       type: "fetcher",
       async handler(request) {

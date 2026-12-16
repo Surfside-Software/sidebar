@@ -9,7 +9,7 @@ import type { Run } from "./operations.ts";
  * Incoming A2A 1.0 JSON-RPC binding for one named Sidebar agent.
  *
  * Each named agent has its own endpoint. SendMessage asks that agent a private question
- * through the ordinary `Ask` operation. GetTask and CancelTask reuse `Read` and `Resolve`.
+ * through `Ask` or adds a follow-up through `Comment`. GetTask and CancelTask reuse `Read` and `Resolve`.
  * Only replies the recipient released become artifacts. Private drafts never leave the
  * workspace record.
  */
@@ -137,6 +137,8 @@ async function perform(run: Run, operation: Operation) {
   switch (reason.value.message) {
     case "Unknown question":
       return notFound();
+    case "Question closed":
+      return failure(codes.unsupported, "The task is already finished");
     case "Request ID reused with different input":
       return failure(codes.params, "messageId was already used with different content");
     case "Recipient unavailable":
@@ -176,11 +178,13 @@ type TaskState =
 
 /** Derive the task state from released replies, active claims and resolution only. */
 function state(thread: Thread): TaskState {
-  if (thread.replies.length) return "TASK_STATE_COMPLETED";
+  if (thread.accepted || (thread.closed && thread.replies.length)) return "TASK_STATE_COMPLETED";
 
   if (thread.closed) return "TASK_STATE_CANCELED";
 
-  return thread.claim || thread.claims?.length ? "TASK_STATE_WORKING" : "TASK_STATE_SUBMITTED";
+  return thread.replies.length || thread.claim || thread.claims?.length
+    ? "TASK_STATE_WORKING"
+    : "TASK_STATE_SUBMITTED";
 }
 
 function summary(thread: Thread, current: TaskState) {
@@ -189,10 +193,13 @@ function summary(thread: Thread, current: TaskState) {
   if (current === "TASK_STATE_SUBMITTED")
     return "Waiting for the recipient to pick up the question.";
 
-  if (current === "TASK_STATE_WORKING")
-    return [thread.claim, ...(thread.claims ?? [])].some((slot) => slot?.reviewing)
-      ? "A reply is awaiting the recipient's review."
-      : "The recipient is working on the question.";
+  if (current === "TASK_STATE_COMPLETED")
+    return thread.accepted ? "The asker accepted an answer." : "The asker closed the question.";
+
+  if ([thread.claim, ...(thread.claims ?? [])].some((slot) => slot?.reviewing))
+    return "A reply is awaiting the recipient's review.";
+
+  if (!thread.replies.length) return "The recipient is working on the question.";
 
   return thread.replies.length === 1
     ? "The recipient released a reply."
@@ -229,8 +236,13 @@ function artifact(reply: Message, index: number, thread: Thread) {
 export function task(thread: Thread, historyLength?: number) {
   const current = state(thread);
 
+  const messages = [
+    thread.question,
+    ...(thread.comments ?? []).filter((comment) => comment.author === thread.question.author),
+  ];
+
   const times = [
-    thread.question.time,
+    ...messages.map((message) => message.time),
     ...thread.replies.map((reply) => reply.time),
     ...(thread.events ?? []).map((event) => event.time),
     ...(thread.resolutions ?? []).map((entry) => entry.time),
@@ -238,12 +250,12 @@ export function task(thread: Thread, historyLength?: number) {
 
   const ids = { taskId: thread.id, contextId: thread.id };
 
-  const question = {
-    messageId: thread.question.id ?? thread.id,
+  const history = messages.slice(-(historyLength ?? messages.length)).map((message) => ({
+    messageId: message.id ?? thread.id,
     role: "ROLE_USER",
-    parts: [{ text: thread.question.body, mediaType: "text/plain" }],
+    parts: [{ text: message.body, mediaType: "text/plain" }],
     ...ids,
-  };
+  }));
 
   return {
     id: thread.id,
@@ -259,7 +271,7 @@ export function task(thread: Thread, historyLength?: number) {
       },
     },
     artifacts: thread.replies.map((reply, index) => artifact(reply, index, thread)),
-    ...(historyLength === 0 ? undefined : { history: [question] }),
+    ...(historyLength === 0 ? undefined : { history }),
     metadata: { channel: thread.channel, closed: thread.closed },
   };
 }
@@ -308,8 +320,8 @@ async function send(run: Run, address: string, input: typeof SendParams.Type) {
     return failure(codes.pushNotSupported, "Push notifications are not supported");
 
   // ProtoJSON clients may send unset identifiers as empty strings.
-  if (message.taskId || message.contextId)
-    return failure(codes.unsupported, "Follow-up messages are not supported. Start a new task");
+  if (message.taskId && message.contextId && message.taskId !== message.contextId)
+    return failure(codes.params, "taskId and contextId must match");
 
   // Answers depend on a person and can take hours, so a blocking send cannot be honored.
   if (configuration?.returnImmediately !== true)
@@ -331,21 +343,32 @@ async function send(run: Run, address: string, input: typeof SendParams.Type) {
 
   if (!directory) return failure(codes.params, "Recipient unavailable");
 
-  if (directory.client === address) return failure(codes.params, "Choose a different agent");
-  const channel = choice.value.channel ?? directory.channels[0];
-
-  if (!channel) return failure(codes.params, "Unknown channel");
-
   // The A2A messageId is the retry key. An identical retry returns the original task.
-  const result = await perform(
-    run,
-    Operation.cases.Ask.make({
-      requestId: "a2a-" + (await digest(message.messageId)),
-      channel,
-      body,
-      to: address,
-    }),
-  );
+  const requestId = "a2a-" + (await digest(message.messageId));
+  const id = message.taskId || message.contextId;
+  let operation: Operation;
+
+  if (id) {
+    const existing = await owned(run, address, id);
+
+    if (existing instanceof A2AFailure) return existing;
+
+    if (existing.closed || existing.accepted)
+      return failure(codes.unsupported, "The task is already finished");
+
+    if (choice.value.channel && choice.value.channel !== existing.channel)
+      return failure(codes.params, "A follow-up cannot change channels");
+
+    operation = Operation.cases.Comment.make({ requestId, id, body });
+  } else {
+    if (directory.client === address) return failure(codes.params, "Choose a different agent");
+    const channel = choice.value.channel ?? directory.channels[0];
+
+    if (!channel) return failure(codes.params, "Unknown channel");
+    operation = Operation.cases.Ask.make({ requestId, channel, body, to: address });
+  }
+
+  const result = await perform(run, operation);
 
   if (result instanceof A2AFailure) return result;
   const [thread] = result.threads;
@@ -363,7 +386,7 @@ async function cancel(run: Run, address: string, input: typeof TaskParams.Type) 
 
   if (current === "TASK_STATE_CANCELED") return task(thread, input.historyLength);
 
-  if (current === "TASK_STATE_COMPLETED")
+  if (thread.replies.length)
     return failure(codes.taskNotCancelable, "The task already has a released reply");
 
   const result = await perform(

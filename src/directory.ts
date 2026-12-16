@@ -114,6 +114,27 @@ export class Directory {
     return row ? parseMember(row) : undefined;
   }
 
+  /** Better Auth records consent before issuing the first authorization code. */
+  async expireRegistrations() {
+    await this.db
+      .prepare(
+        `DELETE FROM oauthClient
+       WHERE (CASE WHEN typeof(createdAt)='text' THEN unixepoch(createdAt)*1000 ELSE createdAt END) <= ?
+       AND NOT EXISTS (SELECT 1 FROM oauthConsent WHERE clientId=oauthClient.clientId)`,
+      )
+      .bind(Date.now() - 24 * 3600_000)
+      .run();
+  }
+
+  async clientName(clientId: string) {
+    const name = await this.db
+      .prepare("SELECT name FROM oauthClient WHERE clientId=?")
+      .bind(clientId)
+      .first("name");
+
+    return Schema.is(Schema.String)(name) ? name : "Unnamed client";
+  }
+
   async bind(subject: string, client: string, space: string) {
     await this.db
       .prepare("INSERT OR IGNORE INTO agent_spaces VALUES(?,?,?)")

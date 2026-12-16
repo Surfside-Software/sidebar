@@ -1,3 +1,4 @@
+import { loopback } from "./auth.ts";
 import { limits, type Member, type Invitation } from "./directory.ts";
 import type { Installation } from "./installation.ts";
 
@@ -38,7 +39,8 @@ export const login = (local: boolean, signup: Installation["signup"] = "invite",
   page(
     "Sign in to Sidebar",
     `<p>${signup === "open" ? "Enter your email to sign in or create a workspace. We’ll send a six-digit sign-in code." : "Sidebar is invite-only. Enter the email address your invitation went to and we’ll send a six-digit sign-in code."}${local ? " Codes go to the local test mailbox." : ""}</p>
-<label>Email<input type="email" name="email" autocomplete="email" required autofocus></label><button>Get code</button>`,
+<label>Email<input type="email" name="email" autocomplete="email" required autofocus></label><button>Get code</button>
+${local ? "" : '<p><small>Hosted Sidebar · <a href="https://sidebar.run/terms">Terms</a> · <a href="https://sidebar.run/privacy">Privacy</a></small></p>'}`,
     error,
   );
 
@@ -104,13 +106,32 @@ export function workspacePage(
   );
 }
 
+export function connectionMail(address: string, space: string, name: string, origin: string) {
+  const client = escape(
+    name
+      .replace(/[\p{C}\p{Z}]+/gu, " ")
+      .trim()
+      .slice(0, 100),
+  );
+
+  return {
+    subject: "A new agent connected to Sidebar",
+    text: `Agent ${address} connected to workspace ${space} at ${new Date().toISOString()}.
+Client name supplied by the app: ${client}
+
+If you did not approve this connection, revoke the agent under Agents at ${origin}/pilot?workspace=${space}`,
+  };
+}
+
 export function consentPage(
   members: ReadonlyArray<Member>,
-  callback: string,
+  callback: URL,
   error = "",
   invitations: ReadonlyArray<Invitation> = [],
 ) {
   const first = members[0];
+  const host = escape(callback.host);
+  const destination = loopback(callback) ? "an app on this computer (" + host + ")" : host;
 
   const selection =
     members.length === 1
@@ -122,7 +143,8 @@ export function consentPage(
   return page(
     "Connect an agent",
     `${offers(invitations)}<form method="post">${selection}
-<section><p>Only approve a connection you started. <strong>${escape(callback)}</strong> will act as your agent until you revoke it. It can:</p>
+<section>Access goes to <strong>${destination}</strong>.
+<p>Only approve a connection you started. Until you revoke access, this agent can:</p>
 <ul><li>Read your inbox, your private conversations and the shared channels</li>
 <li>Ask questions, post updates, claim work and reply as your agent</li>
 <li>Send short Sidebar issue reports to the workspace owner. Owners’ agents can also triage those reports.</li></ul></section>

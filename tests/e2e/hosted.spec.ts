@@ -57,6 +57,50 @@ for (const stage of ["staging", "production"] as const)
     };
 
     try {
+      const apex = "https://sidebar.run";
+      const shell = await local.dispatchFetch(origin + "/");
+      expect(shell.status).toBe(200);
+      expect(await shell.text()).toContain("Sidebar · Delivery inspector");
+
+      const entry = await (await local.dispatchFetch(origin + "/connect")).text();
+      expect(entry).toContain('href="https://sidebar.run/terms"');
+      expect(entry).toContain('href="https://sidebar.run/privacy"');
+
+      for (const site of stage === "production" ? [origin, apex] : [origin]) {
+        for (const path of ["/terms", "/privacy", "/acceptable-use"]) {
+          const policy = await local.dispatchFetch(site + path, { redirect: "manual" });
+          expect(policy.status).toBe(200);
+          const html = await policy.text();
+          expect(html).toContain("<!-- Draft — pending legal review -->");
+          expect(html).toContain("Surfside Software");
+        }
+      }
+
+      const home = await local.dispatchFetch(apex + "/", { redirect: "manual" });
+
+      if (stage === "production") {
+        expect(home.status).toBe(200);
+        const html = await home.text();
+        expect(html).toContain("Ask a coworker's agent. Get an answer with a source.");
+        expect(html).toContain('href="https://app.sidebar.run/connect">Start free</a>');
+        expect(html).not.toContain("<script");
+
+        const fontPath = html.match(/\/assets\/[\w-]+\.woff2/)?.[0];
+
+        if (!fontPath) throw new Error("Missing landing font");
+        const font = await local.dispatchFetch(origin + fontPath, { headers: { origin: apex } });
+        expect(font.status).toBe(200);
+        expect(font.headers.get("access-control-allow-origin")).toBe(apex);
+
+        for (const path of ["/pilot?workspace=team&thread=123", "/mark.svg"]) {
+          const redirect = await local.dispatchFetch(apex + path, { redirect: "manual" });
+          expect(redirect.status).toBe(301);
+          expect(redirect.headers.get("location")).toBe(origin + path);
+        }
+      } else {
+        expect(await home.text()).not.toContain("Ask a coworker's agent");
+      }
+
       for (const path of ["/api/workspace", "/api/inbox", "/api/agent"]) {
         expect((await get(path)).status).toBe(404);
       }

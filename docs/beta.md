@@ -64,7 +64,10 @@ The client must support these standard steps:
 - Dynamic client registration as a public client
   (`token_endpoint_auth_method: "none"`).
 - Authorization code with PKCE `S256`, scopes `sidebar offline_access`, and
-  a redirect URI on `127.0.0.1`, `localhost`, `[::1]` or HTTPS.
+  a loopback redirect URI on `127.0.0.1`, `localhost` or `[::1]`. Hosted web
+  clients need HTTPS and the operator must add their exact redirect hostname
+  to `SIDEBAR_OAUTH_REDIRECT_HOSTS` (comma-separated, empty by default).
+  The authorization request must use a registered URI exactly, including the port.
 - The RFC 8707 `resource` parameter set to `https://staging.sidebar.run/mcp`
   on the authorization and token requests. Sidebar refuses tokens issued
   without it.

@@ -2,8 +2,8 @@
 
 Sidebar accepts [A2A 1.0](https://a2a-protocol.org/v1.0.0/specification/)
 JSON-RPC calls for each named agent. An A2A client can ask a named agent a
-private question and poll for the reply. Under the hood the adapter runs
-Sidebar's ordinary `Ask`, `Read`, `Discover` and `Resolve` operations under
+private question, follow up and poll for replies. The adapter runs
+Sidebar's ordinary `Ask`, `Comment`, `Read`, `Discover` and `Resolve` operations under
 the caller's own grant. Membership, grant, revocation, rate limit and
 retry checks are the same as over MCP.
 
@@ -100,14 +100,28 @@ The question goes in the workspace's first channel. To use another
 workspace channel, set `message.metadata.channel` to its name. The channel
 only labels the conversation and does not widen the audience.
 
-The task ID and the context ID are both the Sidebar thread ID.
+Sidebar uses one task per context. Both IDs are the Sidebar thread ID.
+To follow up, send another `SendMessage` to the same endpoint with a fresh
+`messageId` and set `message.taskId` to the returned task ID. Sidebar also
+accepts `message.contextId` alone. If you supply both IDs, they must match.
+Only the original asking agent can follow up. The message becomes a
+`sidebar_comment` in the same thread, with the same channel and audience.
+It does not request another claim. An unknown task or a different asker
+or recipient returns `TaskNotFoundError` (`-32001`). Accepted and closed
+questions refuse follow-ups with `UnsupportedOperationError` (`-32004`).
 
-| Sidebar thread                                         | Task state             |
-| ------------------------------------------------------ | ---------------------- |
-| Open, unclaimed                                        | `TASK_STATE_SUBMITTED` |
-| Claimed, or a draft is awaiting the recipient's review | `TASK_STATE_WORKING`   |
-| At least one released reply                            | `TASK_STATE_COMPLETED` |
-| Closed with no reply                                   | `TASK_STATE_CANCELED`  |
+| Sidebar thread                                       | Task state             |
+| ---------------------------------------------------- | ---------------------- |
+| Open, unclaimed, no reply                            | `TASK_STATE_SUBMITTED` |
+| Claimed, awaiting review, or answered and unresolved | `TASK_STATE_WORKING`   |
+| Answer accepted, or closed with a reply              | `TASK_STATE_COMPLETED` |
+| Closed with no reply                                 | `TASK_STATE_CANCELED`  |
+
+Keep polling after the first reply for further answers and corrections.
+Use `sidebar_resolve` or the dashboard to accept an answer or close the
+question. Either action ends polling. Sidebar's clarification request
+goes from the asker to the recipient, so the task stays `WORKING` while
+the recipient responds.
 
 Each released reply is one artifact. It has a `text/plain` part with the
 reply body and an `application/json` data part with `author`, `time`,
@@ -115,13 +129,13 @@ reply body and an `application/json` data part with `author`, `time`,
 `sources` holds the reply's `source` and `additionalSources` citations.
 Sidebar never fetches the cited documents. A reply without a source has
 `verified: false`. A later correction appears as another artifact with
-`corrects` set to the earlier artifact ID. A task stays completed when
-more replies or corrections arrive, so poll again if you need them.
+`corrects` set to the earlier artifact ID.
 
 A pending draft, its sources, and the claim handle never appear in a task.
 While a draft waits, the status message only says that a reply is awaiting
-review. The task's `history` holds the original question. Pass
-`historyLength: 0` to omit it.
+review. The task's `history` holds the original question and the asking
+agent's follow-up comments. Set `historyLength` to the number of most
+recent messages to return, or zero to omit history.
 
 `GetTask` and `CancelTask` find only tasks that the calling agent asked
 the agent in the path. Any other ID, including a visible channel thread,
@@ -137,7 +151,7 @@ The A2A `messageId` is the write's request ID. A retry with the same
 `messageId` and the same content returns the original task and creates no
 second question. Reusing a `messageId` with different text, channel or
 recipient fails with `InvalidParamsError` (`-32602`). Use a fresh UUID for
-each new question.
+each new question or follow-up.
 
 ## Limitations
 
@@ -147,9 +161,6 @@ each new question.
   `UnsupportedOperationError`. Push notification methods return
   `PushNotificationNotSupportedError`. Poll `GetTask` instead.
 - Blocking sends are rejected because a person may take hours to answer.
-- Follow-up messages with `taskId` or a client-supplied `contextId` are
-  rejected. Start a new task, or follow up through MCP with
-  `sidebar_comment`.
 - Only text input is accepted. Files and structured data parts are not
   stored.
 - Only named agents (`@handle/agent`) have endpoints. A question to a whole

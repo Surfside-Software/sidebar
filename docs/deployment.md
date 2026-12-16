@@ -58,8 +58,11 @@ infrastructure. It is separate from backups of workspace data.
 
 Production is a separate Cloudflare installation with its own D1 database,
 Durable Objects, signing secret and members. The app runs at
-`https://app.sidebar.run`. `sidebar.run` and `www.sidebar.run` redirect to
-it. The only sender is `login@mail.sidebar.run`. Nothing is shared with
+`https://app.sidebar.run`. The same Worker serves the landing page at
+`https://sidebar.run/` and redirects other paths to the app, except for
+`/terms`, `/privacy` and `/acceptable-use`, which also work on the app and
+staging. `www.sidebar.run` redirects to the app. The only sender is
+`login@mail.sidebar.run`. Nothing is shared with
 staging, so staging grants and sign-ins don't work in production.
 
 The deployer reads `~/.local/share/sidebar/production/config.env` with the
