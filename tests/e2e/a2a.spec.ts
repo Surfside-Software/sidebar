@@ -126,6 +126,17 @@ test("official A2A SDK asks a named agent privately and reads its released reply
     const draftId = drafted.threads[0]?.claim?.draft?.id ?? "";
     await sam.manage({ id: first.id, decision: "approve", draftId });
 
+    // A lookup at a different endpoint must not acknowledge the answer.
+    const desk = await pilot.pair("avery", "desk", avery.page);
+    const personal = await sdk(avery).createFromUrl(pilot.origin + "/a2a/agents/avery/desk/");
+    await expect(personal.getTask({ tenant: "", id: first.id })).rejects.toThrow(/Task not found/);
+    const unread = await avery.call("inbox", { status: "unread" });
+    expect(unread.threads.map((row) => row.id)).toContain(first.id);
+
+    const own = asTask(await personal.sendMessage(ask(crypto.randomUUID(), "What changed?")));
+    const pending = await desk.call("inbox", { status: "unread" });
+    expect(pending.threads.map((row) => row.id)).toContain(own.id);
+
     const done = await client.getTask({ tenant: "", id: first.id });
     expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
     expect(done.artifacts).toHaveLength(1);
