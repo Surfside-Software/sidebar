@@ -38,6 +38,8 @@ import {
 } from "./exchange.ts";
 import { findMatch, matchesStatus } from "./find.ts";
 import { channels as defaultChannels, clients, Change, Address, Thread, Client } from "./inbox.ts";
+import { appOrigin, landingOrigin } from "./hosting.ts";
+import { landingPage, legalPage } from "./public-pages.ts";
 import { installation } from "./installation.ts";
 import { parseMember, type MemberContext, type MemberRequest } from "./member-request.ts";
 import { pilot } from "./pilot.ts";
@@ -864,11 +866,28 @@ export class Workspace extends DurableObject {
 }
 
 /** Serve authenticated surfaces only on the configured installation origin. */
-async function handle(request: Request, env: WebsiteEnv) {
-  const url = new URL(request.url);
+async function handle(request: Request, env: WebsiteEnv, url: URL) {
+  const production = env.APP_STAGE === "production";
+  const read = request.method === "GET" || request.method === "HEAD";
+
+  if (production && url.origin === landingOrigin) {
+    const page = url.pathname === "/" ? landingPage() : legalPage(url.pathname);
+
+    if (page) return read ? page : new Response(null, { status: 405 });
+
+    return Response.redirect(appOrigin + url.pathname + url.search, 301);
+  }
+
   const config = installation(env, url);
 
   if (!config) return new Response(null, { status: 404 });
+
+  if (read && (production || env.APP_STAGE === "staging")) {
+    const page = legalPage(url.pathname);
+
+    if (page) return page;
+  }
+
   const origin = request.headers.get("Origin");
 
   if (origin && origin !== url.origin) return new Response(null, { status: 403 });
@@ -916,7 +935,27 @@ async function handle(request: Request, env: WebsiteEnv) {
 export default {
   async fetch(request: Request, env: WebsiteEnv) {
     try {
-      const response = await handle(request, env);
+      const url = new URL(request.url);
+
+      // Production routes both hosts through the Worker before static assets.
+      // Preserve the app's asset caching and let the landing page load its fonts.
+      if (
+        env.APP_STAGE === "production" &&
+        url.origin === appOrigin &&
+        (request.method === "GET" || request.method === "HEAD") &&
+        (["/", "/index.html", "/mark.svg"].includes(url.pathname) ||
+          url.pathname.startsWith("/assets/"))
+      ) {
+        const asset = await env.ASSETS.fetch(request);
+
+        if (!url.pathname.endsWith(".woff2")) return asset;
+        const font = new Response(asset.body, asset);
+        font.headers.set("Access-Control-Allow-Origin", landingOrigin);
+
+        return font;
+      }
+
+      const response = await handle(request, env, url);
       const output = new Response(response.body, response);
       output.headers.set("Cache-Control", "no-store");
       output.headers.set("Referrer-Policy", "same-origin");
