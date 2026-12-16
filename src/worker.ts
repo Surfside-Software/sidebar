@@ -147,6 +147,9 @@ const decodeProgress = Schema.decodeUnknownSync(
   }),
 );
 
+const receipt = (body: string) =>
+  new Response(body, { headers: { "Content-Type": "application/json" } });
+
 const denied = (message: typeof Reason.Type, status = 409) =>
   Response.json({ message }, { status });
 
@@ -226,14 +229,8 @@ export class Workspace extends DurableObject {
     });
   }
 
-  private save(thread: Thread) {
-    this.sql.exec(
-      "INSERT OR REPLACE INTO threads VALUES (?, ?)",
-      thread.id,
-      JSON.stringify(thread),
-    );
-
-    return Response.json(publicThread(thread));
+  private save(thread: Thread, content = JSON.stringify(thread)) {
+    this.sql.exec("INSERT OR REPLACE INTO threads VALUES (?, ?)", thread.id, content);
   }
 
   /** Stop SQLite and schema decoding as soon as the caller has its page. */
@@ -788,9 +785,7 @@ export class Workspace extends DurableObject {
 
       if (previous)
         return previous.operation === JSON.stringify(op)
-          ? new Response(Schema.decodeUnknownSync(Schema.String)(previous.response), {
-              headers: { "Content-Type": "application/json" },
-            })
+          ? receipt(Schema.decodeUnknownSync(Schema.String)(previous.response))
           : denied("Request ID reused with different input");
     }
 
@@ -798,16 +793,17 @@ export class Workspace extends DurableObject {
       return denied("Workspace limit reached", 429);
 
     const respond = (response: AgentResult) => {
-      if (requestId)
-        this.sql.exec(
-          "INSERT INTO receipts VALUES (?,?,?,?)",
-          client,
-          requestId,
-          JSON.stringify(op),
-          JSON.stringify(response),
-        );
+      if (!requestId) return Response.json(response);
+      const body = JSON.stringify(response);
+      this.sql.exec(
+        "INSERT INTO receipts VALUES (?,?,?,?)",
+        client,
+        requestId,
+        JSON.stringify(op),
+        body,
+      );
 
-      return Response.json(response);
+      return receipt(body);
     };
 
     if (Operation.guards.Feedback(op)) {
@@ -892,7 +888,9 @@ export class Workspace extends DurableObject {
 
     if (updated instanceof AgentError) return denied(updated.message);
 
-    if (JSON.stringify(updated).length > 125000) return denied("Workspace limit reached", 429);
+    const content = JSON.stringify(updated);
+
+    if (content.length > 125000) return denied("Workspace limit reached", 429);
 
     if (Operation.guards.Read(op))
       this.sql.exec(
@@ -903,7 +901,7 @@ export class Workspace extends DurableObject {
         activity(updated),
       );
 
-    if (updated !== existing) this.save(updated);
+    if (updated !== existing) this.save(updated, content);
 
     if (context && Operation.guards.Ask(op) && updated.to) {
       this.events.append(updated);
@@ -1013,8 +1011,14 @@ export class Workspace extends DurableObject {
     const author = "You";
     const edit = change.value;
 
+    const save = (thread: Thread) => {
+      this.save(thread);
+
+      return Response.json(publicThread(thread));
+    };
+
     if (Change.guards.Ask(edit)) {
-      return this.save({
+      return save({
         id: crypto.randomUUID(),
         channel: edit.channel,
         question: { author, body: edit.body, time },
@@ -1030,7 +1034,7 @@ export class Workspace extends DurableObject {
     if (Change.guards.SetClosed(edit)) {
       if (edit.closed === thread.closed) return Response.json(publicThread(thread));
 
-      return this.save({
+      return save({
         ...releaseClaim(thread, time, "The question was closed."),
         closed: edit.closed,
         resolutions: [...(thread.resolutions ?? []), { author, time, closed: edit.closed }],
@@ -1039,7 +1043,7 @@ export class Workspace extends DurableObject {
 
     if (thread.closed) return new Response(null, { status: 409 });
 
-    return this.save({
+    return save({
       ...thread,
       replies: [...thread.replies, { author, body: edit.body, time }],
     });
