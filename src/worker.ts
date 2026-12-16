@@ -1,5 +1,5 @@
 import { anonymize } from "./anonymize.ts";
-import { limits } from "./directory.ts";
+import { auditCutoff, limits } from "./directory.ts";
 import { ThreadStore } from "./thread-store.ts";
 import { liveClients, wakeHistory } from "./wake-history.ts";
 import { WakeStore } from "./wake-store.ts";
@@ -54,6 +54,8 @@ import { parseMember, type MemberContext, type MemberRequest } from "./member-re
 import { pilot } from "./pilot.ts";
 import { isSample, sampleThreads } from "./sample.ts";
 import { DirectoryAgentView, OwnAgentView, ViewerSnapshot } from "./view.ts";
+
+const day = 86_400_000;
 
 const parseDeletion = Schema.decodeOption(
   Schema.fromJsonString(Schema.Struct({ owner: Person, alias: Person })),
@@ -128,6 +130,19 @@ export class Workspace extends DurableObject {
       this.sql.exec("CREATE TABLE IF NOT EXISTS workspace_features(name TEXT PRIMARY KEY)");
 
       if (
+        this.sql
+          .exec("INSERT OR IGNORE INTO workspace_features VALUES('receipt-time') RETURNING name")
+          .toArray().length
+      ) {
+        // Legacy receipts have no timestamp. Give them a full retry window from upgrade.
+        this.sql.exec(
+          `ALTER TABLE receipts ADD COLUMN created INTEGER NOT NULL DEFAULT ${Date.now()}`,
+        );
+        this.sql.exec("CREATE INDEX receipt_time ON receipts(created)");
+        this.sql.exec("CREATE INDEX audit_time ON audit(time)");
+      }
+
+      if (
         space !== "demo" &&
         this.sql
           .exec("INSERT OR IGNORE INTO workspace_features VALUES('direct-events') RETURNING name")
@@ -145,6 +160,7 @@ export class Workspace extends DurableObject {
         for (const thread of sampleThreads(Date.now()).toReversed()) this.store.save(thread);
       }
     });
+    void ctx.blockConcurrencyWhile(() => this.schedule());
   }
 
   private threads(now: number) {
@@ -654,11 +670,12 @@ export class Workspace extends DurableObject {
       if (!requestId) return Response.json(response);
       const body = JSON.stringify(response);
       this.sql.exec(
-        "INSERT INTO receipts VALUES (?,?,?,?)",
+        "INSERT INTO receipts VALUES (?,?,?,?,?)",
         client,
         requestId,
         JSON.stringify(op),
         body,
+        now,
       );
 
       return receipt(body);
@@ -775,16 +792,19 @@ export class Workspace extends DurableObject {
 
   private async schedule() {
     const times = [this.hooks.next(), this.wake.next()].filter((time) => time !== null);
-    const next = times.length ? Math.min(...times) : null;
-
-    if (next === null) return;
+    const next = Math.min(Date.now() + day, ...times);
     const current = await this.ctx.storage.getAlarm();
 
     if (current === null || current > next) await this.ctx.storage.setAlarm(next);
   }
 
   override async alarm() {
-    this.ctx.storage.transactionSync(() => this.wake.expire(Date.now()));
+    const now = Date.now();
+    this.ctx.storage.transactionSync(() => {
+      this.wake.expire(now);
+      this.sql.exec("DELETE FROM receipts WHERE created<?", now - 90 * day);
+      this.sql.exec("DELETE FROM audit WHERE time<?", auditCutoff(now));
+    });
     await this.hooks.alarm();
     await this.schedule();
   }
