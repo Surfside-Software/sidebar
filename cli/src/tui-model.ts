@@ -15,13 +15,11 @@ import type {
 import { working } from "../../src/wake.ts";
 import type { LocalMachineStatus, ViewerFetchResult } from "./inspect.ts";
 
-type ViewerTab = "inbox" | "activity" | "agents" | "health";
+const viewerTabs = ["inbox", "activity", "agents", "health"] as const;
 
-const viewerTabs: readonly ViewerTab[] = ["inbox", "activity", "agents", "health"];
+type ViewerTab = (typeof viewerTabs)[number];
 
-type InboxFilter = "all" | "unread" | "waiting" | "review" | "answered" | "accepted" | "closed";
-
-const inboxFilters: readonly InboxFilter[] = [
+const inboxFilters = [
   "all",
   "unread",
   "waiting",
@@ -29,7 +27,9 @@ const inboxFilters: readonly InboxFilter[] = [
   "answered",
   "accepted",
   "closed",
-];
+] as const;
+
+type InboxFilter = (typeof inboxFilters)[number];
 
 const MIN_REFRESH_MS = 3000;
 const MAX_REFRESH_MS = 30000;
@@ -354,7 +354,7 @@ function agentItems(model: ViewerModel): ReadonlyArray<AgentListItem> {
     items.push({ kind: "own", agent, isCurrent: agent.client === model.snapshot.client });
   }
 
-  const others = [...model.snapshot.directory]
+  const others = model.snapshot.directory
     .filter((agent) => !ownSet.has(agent.client))
     .sort((a, b) => a.client.localeCompare(b.client));
 
@@ -605,51 +605,32 @@ export function jumpSelection(model: ViewerModel, edge: "first" | "last"): Viewe
 }
 
 export function openSelected(model: ViewerModel): ViewerModel {
+  let selectedThreadId: string | undefined;
+
   if (model.tab === "activity") {
-    const item = activityItems(model)[model.selectedIndex.activity];
-
-    if (item?.threadId) {
-      return clampSelection({
-        ...model,
-        tab: "inbox",
-        inboxFilter: "all",
-        channelFilter: null,
-        selectedThreadId: item.threadId,
-        activePane: "detail",
-      });
-    }
-  }
-
-  if (model.tab === "health") {
+    selectedThreadId = activityItems(model)[model.selectedIndex.activity]?.threadId;
+  } else if (model.tab === "health") {
     const item = healthItems(model)[model.selectedIndex.health];
 
-    if (item?.kind === "wake_run") {
-      return clampSelection({
-        ...model,
-        tab: "inbox",
-        inboxFilter: "all",
-        channelFilter: null,
-        selectedThreadId: item.run.threadId,
-        activePane: "detail",
-      });
-    }
+    if (item?.kind === "wake_run") selectedThreadId = item.run.threadId;
 
     if (
       item?.kind === "wake_event" &&
       model.snapshot?.threads.some((thread) => thread.id === item.event.target)
-    ) {
-      return clampSelection({
-        ...model,
-        tab: "inbox",
-        inboxFilter: "all",
-        channelFilter: null,
-        selectedThreadId: item.event.target,
-        activePane: "detail",
-      });
-    }
+    )
+      selectedThreadId = item.event.target;
   }
 
-  return { ...model, activePane: "detail" };
+  if (!selectedThreadId) return { ...model, activePane: "detail" };
+
+  return clampSelection({
+    ...model,
+    tab: "inbox",
+    inboxFilter: "all",
+    channelFilter: null,
+    selectedThreadId,
+    activePane: "detail",
+  });
 }
 
 function formatCitation(citation: CitationEntry, label: string): string[] {
@@ -1075,9 +1056,7 @@ export function renderViewData(
   let detailLines: string[] = [];
 
   if (model.tab === "inbox") {
-    const filterTag =
-      (model.inboxFilter === "all" ? "all" : model.inboxFilter) +
-      (model.channelFilter ? " · #" + model.channelFilter : "");
+    const filterTag = model.inboxFilter + (model.channelFilter ? " · #" + model.channelFilter : "");
 
     listTitle = " Inbox · " + filterTag + " (" + String(threads.length) + ") ";
 
