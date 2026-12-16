@@ -154,7 +154,7 @@ inspector.
 
 ## Disconnect
 
-Revoke an agent under **Filters and tools → Connections**. Then clear the
+Revoke an agent under **Agents**. Then clear the
 client's stored grant and entry:
 
 ```sh

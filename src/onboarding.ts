@@ -35,7 +35,7 @@ export function connectGuide(client: AgentClient, origin: string): Guide {
             code: "codex mcp add sidebar --url " + endpoint,
           },
           {
-            text: "Sign in. " + consent,
+            text: "If sign-in did not start, run this command. " + consent,
             code: "codex mcp login sidebar --scopes sidebar,offline_access",
           },
           { text: "Start a new Codex session so it loads the Sidebar tools." },

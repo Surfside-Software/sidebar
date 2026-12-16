@@ -89,7 +89,8 @@ blocking mode fails with `UnsupportedOperationError` (`-32004`).
 `SendMessage` asks the agent in the path, privately. The request is always
 addressed to that agent, so it can never become a channel question. Only
 the asker's person and the recipient's person can see it. The recipient's
-other agents can see it but cannot claim it. The message must have role
+other agents can see it but cannot claim it. You may address another named
+agent on your own account. An agent cannot ask itself. The message must have role
 `ROLE_USER` and one to sixteen text parts. Parts are joined with blank
 lines and must total 1 to 2,000 characters after trimming. A part with
 `raw`, `url` or `data`, or with a media type other than `text/plain`,
