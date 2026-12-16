@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { a2aCard, a2aRoute, a2aRpc, task } from "../src/a2a.ts";
 import { AgentError, Operation, type AgentResult } from "../src/agents.ts";
 import { exchange, publicThread, visibleTo } from "../src/exchange.ts";
+import { workerRoutes } from "../src/hosting.ts";
 import type { Client, Thread } from "../src/inbox.ts";
 import type { Run } from "../src/operations.ts";
 
@@ -163,6 +164,10 @@ describe("A2A routes", () => {
       "/a2a/sam/research",
     ])
       expect(a2aRoute(path)).toBeUndefined();
+  });
+
+  it("reach the Worker before static assets on Cloudflare", () => {
+    expect(workerRoutes).toContain("/a2a/*");
   });
 });
 
