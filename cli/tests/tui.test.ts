@@ -207,11 +207,7 @@ test("sanitizeText strips ANSI, OSC, DCS, control chars and bidi overrides from 
   const malicious =
     "\x1b[31;1mRED\x1b[0m \x1b]0;Fake Title\x07 \x1b]8;;https://evil.invalid\x1b\\link\x1b]8;;\x1b\\ \x1bPignored\x1b\\ safe\u202eevil\x00\r\nnext\tline\x7f\u0085";
 
-  const single = sanitizeText(malicious, false);
-  expect(single).toBe("RED link safeevil next line");
-  expect(single).not.toContain("\x1b");
-  expect(single).not.toContain("\u202e");
-  expect(single).not.toContain("\x00");
+  expect(sanitizeText(malicious)).toBe("RED link safeevil next line");
 
   const multi = sanitizeText("line1\r\n\x1b[2Jline2\tindented\u2066", true);
   expect(multi).toBe("line1\nline2  indented");
@@ -232,37 +228,20 @@ test("model handles bounded refresh backoff, offline recovery, revocation and se
   expect(model.selectedThreadId).toBe("thread-1");
 
   // Unchanged snapshots back off up to 30s.
-  model = applyRefreshResult(
-    model,
-    baseMachine,
-    { kind: "ok", snapshot: initial, limited: false },
-    4000,
-  );
-  expect(model.nextRefreshMs).toBe(6000);
-
-  model = applyRefreshResult(
-    model,
-    baseMachine,
-    { kind: "ok", snapshot: initial, limited: false },
-    10000,
-  );
-  expect(model.nextRefreshMs).toBe(12000);
-
-  model = applyRefreshResult(
-    model,
-    baseMachine,
-    { kind: "ok", snapshot: initial, limited: false },
-    22000,
-  );
-  expect(model.nextRefreshMs).toBe(24000);
-
-  model = applyRefreshResult(
-    model,
-    baseMachine,
-    { kind: "ok", snapshot: initial, limited: false },
-    46000,
-  );
-  expect(model.nextRefreshMs).toBe(30000);
+  for (const [now, delay] of [
+    [4000, 6000],
+    [10000, 12000],
+    [22000, 24000],
+    [46000, 30000],
+  ] as const) {
+    model = applyRefreshResult(
+      model,
+      baseMachine,
+      { kind: "ok", snapshot: initial, limited: false },
+      now,
+    );
+    expect(model.nextRefreshMs).toBe(delay);
+  }
 
   // Select second thread, then insert a new thread at index 0; selection stays on thread-2.
   model = moveSelection(model, 1);
