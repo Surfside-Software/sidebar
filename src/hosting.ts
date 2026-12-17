@@ -27,6 +27,7 @@ export const workerRoutes = [
   "/acceptable-use",
   "/connect",
   "/unsubscribe",
+  "/operator/redact",
   "/consent",
   "/pilot",
   "/pilot/*",

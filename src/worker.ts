@@ -51,6 +51,8 @@ import { appOrigin, landingOrigin } from "./hosting.ts";
 import { landingPage, legalPage } from "./public-pages.ts";
 import { installation } from "./installation.ts";
 import { parseMember, type MemberContext, type MemberRequest } from "./member-request.ts";
+import { operator, parseRedaction } from "./operator.ts";
+import { operationDigest, redact } from "./redaction.ts";
 import { pilot } from "./pilot.ts";
 import { isSample, sampleThreads } from "./sample.ts";
 import { DirectoryAgentView, OwnAgentView, ViewerSnapshot } from "./view.ts";
@@ -126,6 +128,12 @@ export class Workspace extends DurableObject {
 
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS audit (actor TEXT, action TEXT, target TEXT, time INTEGER)",
+      );
+      this.sql.exec(
+        `CREATE TABLE IF NOT EXISTS redactions (
+          thread TEXT, message TEXT, owner TEXT, original TEXT, reason TEXT, time INTEGER,
+          PRIMARY KEY (thread,message)
+        )`,
       );
       this.sql.exec("CREATE TABLE IF NOT EXISTS workspace_features(name TEXT PRIMARY KEY)");
 
@@ -217,6 +225,7 @@ export class Workspace extends DurableObject {
       this.sql.exec("DELETE FROM connections WHERE client=?", client);
     }
 
+    this.sql.exec("DELETE FROM redactions WHERE owner=?", owner);
     this.sql.exec("DELETE FROM grants WHERE owner=?", owner);
     this.sql.exec("DELETE FROM wake_runs WHERE owner=?", owner);
     this.sql.exec("DELETE FROM pending_feedback WHERE owner=?", owner);
@@ -657,10 +666,13 @@ export class Workspace extends DurableObject {
         )
         .toArray();
 
-      if (previous)
-        return previous.operation === JSON.stringify(op)
+      if (previous) {
+        const operation = JSON.stringify(op);
+
+        return previous.operation === operation || previous.operation === operationDigest(operation)
           ? receipt(Schema.decodeUnknownSync(Schema.String)(previous.response))
           : denied("Request ID reused with different input");
+      }
     }
 
     if (requestId && this.sql.databaseSize >= limits.storage && !Operation.guards.Release(op))
@@ -812,7 +824,7 @@ export class Workspace extends DurableObject {
   override async fetch(request: Request) {
     const path = new URL(request.url).pathname;
 
-    // Only the Worker binding can reach these routes. Neither is a member operation.
+    // Only the Worker binding can reach these routes. They are separate from member operations.
     if (request.method === "DELETE" && this.ctx.id.name !== "demo") {
       if (path === "/internal/workspace") {
         return this.ctx.blockConcurrencyWhile(async () => {
@@ -846,6 +858,25 @@ export class Workspace extends DurableObject {
 
     const body = await request.text();
     const time = Date.now();
+
+    if (path === "/internal/redact") {
+      const input = parseRedaction(body);
+
+      if (
+        Option.isNone(input) ||
+        this.ctx.id.name === "demo" ||
+        this.ctx.id.name !== input.value.instance
+      )
+        return denied("Invalid request", 400);
+
+      return this.ctx.storage.transactionSync(() => {
+        const thread = this.store.read(input.value.thread);
+
+        return thread
+          ? redact(this.sql, thread, input.value, time)
+          : new Response(null, { status: 404 });
+      });
+    }
 
     if (path === "/internal/member") {
       const input = parseMember(body);
@@ -1012,6 +1043,9 @@ async function handle(request: Request, env: WebsiteEnv, url: URL) {
   }
 
   const spaces: DurableObjectNamespace = env.WORKSPACES;
+
+  if (url.pathname === "/operator/redact")
+    return operator(request, config.secret, env.IDENTITY, spaces);
 
   if (["/api/inbox", "/api/workspace", "/api/agent"].includes(url.pathname))
     return config.local

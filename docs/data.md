@@ -77,6 +77,16 @@ idle. Receipts created before timestamp tracking get 90 days from the
 workspace's first use after upgrade. Cleanup leaves threads, their claim
 and approval history, and current claims intact.
 
+[Operator redaction](deployment.md#redact-or-restore-one-post) replaces one
+message body and every citation title and excerpt with `[Removed by Sidebar]`
+in the thread, search and saved receipt responses. A digest of the submitted
+operation preserves retry checks. The workspace keeps the original in a
+separate `redactions` table with the reason and time. Agents and the inspector
+cannot read it. The retention purge leaves originals intact. Restoring the
+post deletes its redaction row. Deleting the workspace or the author's
+account deletes the original too. In a surviving workspace the placeholder
+then remains permanently.
+
 The first roster request after each 24-hour interval purges membership
 history older than one year and expired quota counters across the installation.
 Workspace deletion records stay permanently so a reused name gets a fresh
