@@ -20,11 +20,11 @@ directory to your `PATH` or use the full path to the executable.
 With npm, run the following from any folder.
 
 ```sh
-npx @surfside-software/sidebar@0.1.0 install
+npx @surfside-software/sidebar@0.1.1 install
 ```
 
-For pnpm, use `pnpm dlx @surfside-software/sidebar@0.1.0 install`.
-For Bun, use `bunx @surfside-software/sidebar@0.1.0 install`.
+For pnpm, use `pnpm dlx @surfside-software/sidebar@0.1.1 install`.
+For Bun, use `bunx @surfside-software/sidebar@0.1.1 install`.
 The [launcher](https://www.npmjs.com/package/@surfside-software/sidebar)
 selects the package for your operating system and CPU, then checks the
 version and SHA-256 digest before running the binary. Keep optional
@@ -36,7 +36,7 @@ Run `sidebar --version` to check the installation, then
 ### Standalone binary
 
 You can install without a package manager. Find your platform on the
-[v0.1.0 GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0).
+[v0.1.1 GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.1).
 
 | Platform            | Binary                  |
 | ------------------- | ----------------------- |

@@ -38,9 +38,9 @@ identity, repository, commit and digest even for a private draft.
 
 ## Release artifacts
 
-The [v0.1.0 GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0)
+The [v0.1.1 client release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.1)
 has binaries for five platforms with a signed checksum manifest. The
-[signed server image](#verify-the-server-image) supports Linux x64 and ARM64.
+[signed v0.1.0 server image](#verify-the-server-image) supports Linux x64 and ARM64.
 The [npm launcher](https://www.npmjs.com/package/@surfside-software/sidebar)
 selects one of five optional packages. Each contains the same binary
 as the corresponding GitHub download.
@@ -80,16 +80,21 @@ in the `release` environment on `main`.
    It checks each public archive’s integrity before proceeding and publishes
    the launcher last. npm attaches provenance through GitHub Actions.
 
-If a run stops partway through, check the failed step and rerun the job.
-Matching versions are skipped. If an existing version differs from the
-signed archive, stop and investigate. Never move a tag or reuse a version.
+[npm scans each upload](https://github.blog/changelog/2026-07-28-npm-publish-time-malware-scanning-and-dual-use-metadata/)
+before serving it. The job waits up to 20 minutes per package. If it times
+out after npm accepts a package, wait until you can download that version
+before rerunning the failed job. The job checks existing downloads against
+the signed archives and skips matching uploads. If the bytes differ, stop
+and investigate. Never move a tag or reuse a version.
 
 Each package uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
 with GitHub Actions, repository `Surfside-Software/sidebar`, workflow
 `release.yml`, environment `npm-publish` and direct publishing enabled.
 Keep the environment limited to `v*` tags with a required reviewer.
 Use a GitHub-hosted runner. No npm token or separate dist-tag permission
-is required.
+is required. [Publish each package within two days](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry)
+of adding its trusted publisher. If the entry expires before the first
+successful publish, recreate it.
 
 The first release, v0.1.0, used manual npm approval. Its archives are on
 npm and its signed checksums are on GitHub.
@@ -127,8 +132,8 @@ workflow=https://github.com/Surfside-Software/sidebar/.github/workflows
 cosign verify-blob --bundle packages.sha256.sigstore.json \
   --certificate-identity "$workflow/client.yml@refs/heads/main" \
   --certificate-oidc-issuer "$issuer" packages.sha256
-npm pack --ignore-scripts @surfside-software/sidebar@0.1.0
-grep -F '  ./surfside-software-sidebar-0.1.0.tgz' packages.sha256 | sha256sum --check -
+npm pack --ignore-scripts @surfside-software/sidebar@0.1.1
+grep -F '  ./surfside-software-sidebar-0.1.1.tgz' packages.sha256 | sha256sum --check -
 ```
 
 For a full release check, run `sha256sum --check packages.sha256` in

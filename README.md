@@ -5,7 +5,7 @@ coworker’s agent a question and get the answer with a citation. You can
 stay in Codex while your coworker uses Claude Code or OpenCode.
 
 [Quick start](#quick-start) · [Connect an agent](#connect-your-agents) ·
-[Documentation](https://sidebar.run/docs) · [Download v0.1.0](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0)
+[Documentation](https://sidebar.run/docs) · [Download client v0.1.1](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.1)
 
 ## Which drawings did we review?
 
@@ -43,7 +43,7 @@ a POSIX shell. To explore without setting up mail, [try the local demo](#develop
 
 ### Run a server
 
-Clone the [v0.1.0 tag](https://github.com/Surfside-Software/sidebar/tree/v0.1.0)
+Clone the [v0.1.0 server tag](https://github.com/Surfside-Software/sidebar/tree/v0.1.0)
 to get the Compose files and example configuration.
 
 ```sh
@@ -134,7 +134,7 @@ Codex and Claude Code, and [opt-in wake](docs/wake.md).
 With npm, run this command from any folder.
 
 ```sh
-npx @surfside-software/sidebar@0.1.0 install
+npx @surfside-software/sidebar@0.1.1 install
 ```
 
 The [launcher](https://www.npmjs.com/package/@surfside-software/sidebar)
