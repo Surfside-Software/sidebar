@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Signing logs public metadata. First npm staging creates public placeholders.
+        description: Signing logs public metadata. Publishing a signed release starts the npm approval flow.
         type: choice
         required: true
         default: assemble
@@ -12,7 +12,6 @@ on:
           - assemble
           - private-draft
           - signed-draft
-          - signed-draft-and-stage-npm
 permissions:
   contents: read
 jobs:
@@ -82,6 +81,7 @@ jobs:
       - name: Verify layout and pack exact optional dependencies
         run: |
           version=$(node -p 'require("./cli/package.json").version')
+          test "$version" = "$(node -p 'require("./package.json").version')"
           (cd native && sha256sum --check ./*.sha256)
           mkdir -p "release/v$version"
           cp native/sidebar-* "release/v$version/"
@@ -111,14 +111,14 @@ jobs:
           retention-days: 7
   draft:
     needs: assemble
-    if: github.ref == 'refs/heads/main' && (inputs.mode == 'private-draft' || startsWith(inputs.mode, 'signed-draft'))
+    if: github.ref == 'refs/heads/main' && (inputs.mode == 'private-draft' || inputs.mode == 'signed-draft')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       id-token: write
     environment: release
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: release
@@ -128,12 +128,12 @@ jobs:
           sha256sum --check packages.sha256
           cd v*/
           sha256sum --check SHA256SUMS
-      - if: startsWith(inputs.mode, 'signed-draft')
+      - if: inputs.mode == 'signed-draft'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
       - name: Sign and verify both manifests with the workflow identity
-        if: startsWith(inputs.mode, 'signed-draft')
+        if: inputs.mode == 'signed-draft'
         run: |
           for file in release/v*/SHA256SUMS release/packages.sha256; do
             cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"
@@ -150,35 +150,4 @@ jobs:
           shopt -s nullglob
           gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
             --title "Sidebar $version" --generate-notes sidebar-* LICENSE THIRD-PARTY-NOTICES.txt \
-            RELINKING.md SHA256SUMS ../packages.sha256 *.sigstore.json ../*.sigstore.json
-
-  stage-npm:
-    needs: draft
-    if: inputs.mode == 'signed-draft-and-stage-npm' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    environment: release
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26.14.0
-          package-manager-cache: false
-      - uses: actions/download-artifact@v7
-        with:
-          name: release
-          path: release
-      - name: Stage the exact six reviewed tarballs for npm approval
-        run: |
-          cd release
-          sha256sum --check packages.sha256
-          cd v*/
-          version=${PWD##*/v}
-          cd ..
-          prefix=./surfside-software-sidebar
-          packages=( "$prefix"-{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64}-"$version.tgz" "$prefix-$version.tgz" )
-          sha256sum "${packages[@]}" | sort | diff - <(sort packages.sha256)
-          for package in "${packages[@]}"; do
-            npm stage publish "$package" --access public --ignore-scripts
-          done
+            RELINKING.md SHA256SUMS ../packages.sha256 ../*.tgz *.sigstore.json ../*.sigstore.json

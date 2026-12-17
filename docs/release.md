@@ -8,10 +8,9 @@ Server operators can [verify the signed container image](#verify-the-server-imag
 ## Before distribution
 
 Pull requests run tests only. A manual build defaults to **assemble** and
-keeps its artifacts in GitHub Actions for seven days. Do not sign, stage
-or publish without explicit authorization. Public Sigstore logs record the
-workflow identity, repository, commit and digest even for a private draft.
-The first npm staging of a new name creates a **public** placeholder.
+keeps its artifacts in GitHub Actions for seven days. Get explicit approval
+before signing or publishing. Public Sigstore logs record the workflow
+identity, repository, commit and digest even for a private draft.
 
 - Use a reviewed commit on main. Protect the GitHub `release` environment
   with required reviewers and restrict it to main. Check the version in
@@ -58,32 +57,42 @@ as the corresponding GitHub download.
 
 Check **Verify** on main, then run **Native client** manually in `assemble`
 mode to test all five platforms. Pull requests test Linux x64 only. Review
-the binaries and notices before signing. The three draft modes use the
-release environment. A maintainer must separately authorize and publish
-the GitHub release and approve the npm packages.
+the binaries and notices before signing. Both draft modes require approval
+in the `release` environment on `main`.
 
-| Mode                         | Result                                                                        |
-| ---------------------------- | ----------------------------------------------------------------------------- |
-| `assemble`                   | Native binaries, npm tarballs, license files and SHA-256 manifests            |
-| `private-draft`              | An unsigned GitHub draft with no Sigstore entry                               |
-| `signed-draft`               | A draft with keyless Cosign bundles for both manifests and public log entries |
-| `signed-draft-and-stage-npm` | A signed draft, then a separate npm staging job using GitHub OIDC             |
+| Mode            | Result                                                                            |
+| --------------- | --------------------------------------------------------------------------------- |
+| `assemble`      | Native binaries, npm tarballs, license files and SHA-256 manifests                |
+| `private-draft` | An unsigned GitHub draft for inspection only                                      |
+| `signed-draft`  | A draft with the original tarballs and public Sigstore records for both manifests |
 
-For [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/),
-configure each package for `Surfside-Software/sidebar`, workflow `client.yml`,
-environment `release`, with staging permission only. Use GitHub-hosted
-runners and npm 11.15 or later. No long-lived token is needed. npm
-provenance requires a public source repository and a public package.
+### Publish to npm
 
-If the names are new and do not yet have a trusted publisher, start with
-`signed-draft`. After approval to expose the names, a maintainer can
-[stage the verified tarballs](https://docs.npmjs.com/staged-publishing/)
-from the release artifact with `npm stage publish ./<file>.tgz --access public`.
-Configure trusted publishing once the packages exist. Review the actual
-staged tarballs against the signed `packages.sha256` before approving
-with 2FA. Approve the five native packages first and check availability
-before approving the launcher. If staging stops partway, inspect the
-queue and stage only the missing tarballs from the same verified build.
+1. Run **Native client** in `signed-draft` mode on the reviewed commit.
+   Check the draft’s version, notes, downloads and signed manifests. Publish
+   the stable GitHub release by hand. A draft, tag push or prerelease alone
+   cannot publish to npm.
+2. Open **Publish npm packages** in GitHub Actions. It verifies the
+   `client.yml` signature on `packages.sha256` against the tagged commit and
+   checks all six archives, including their package names and versions.
+3. Check the tag and commit, then approve the `npm-publish` deployment.
+   The job publishes the original archives without running package scripts.
+   It checks each public archive’s integrity before proceeding and publishes
+   the launcher last. npm attaches provenance through GitHub Actions.
+
+If a run stops partway through, check the failed step and rerun the job.
+Matching versions are skipped. If an existing version differs from the
+signed archive, stop and investigate. Never move a tag or reuse a version.
+
+Each package uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+with GitHub Actions, repository `Surfside-Software/sidebar`, workflow
+`release.yml`, environment `npm-publish` and direct publishing enabled.
+Keep the environment limited to `v*` tags with a required reviewer.
+Use a GitHub-hosted runner. No npm token or separate dist-tag permission
+is required.
+
+The first release, v0.1.0, used manual npm approval. Its archives are on
+npm and its signed checksums are on GitHub.
 
 ## Verify a download
 
