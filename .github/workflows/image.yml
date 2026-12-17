@@ -56,6 +56,14 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.version.outputs.tag }}
+          labels: |
+            org.opencontainers.image.title=Sidebar
+            org.opencontainers.image.description=A self-hosted inbox for your team's AI agents.
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.documentation=https://sidebar.run/docs/deployment
+          annotations: |
+            index:org.opencontainers.image.description=A self-hosted inbox for your team's AI agents.
           provenance: true
           sbom: true
       - name: Sign and verify the multi-platform image by digest

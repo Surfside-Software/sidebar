@@ -7,6 +7,15 @@ import metadata from "../cli/package.json" with { type: "json" };
 
 const packageName = "@surfside-software/sidebar";
 const repository = { type: "git", url: "git+https://github.com/Surfside-Software/sidebar.git" };
+
+const packageInfo = {
+  version: metadata.version,
+  license: metadata.license,
+  repository,
+  homepage: "https://sidebar.run/docs/client",
+  keywords: ["sidebar", "mcp", "cli", "self-hosted", "ai-agents"],
+};
+
 const notices = "THIRD-PARTY-NOTICES.txt";
 const relinking = "RELINKING.md";
 const platforms = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64"] as const;
@@ -113,17 +122,17 @@ for (const target of all ? platforms : [current]) {
   const platform = join(modules, name);
   await mkdir(platform, { recursive: true });
   await copyFile(file, join(platform, binary));
+  await copyFile("cli/npm/PLATFORM.md", join(platform, "README.md"));
   await copyFile("LICENSE", join(platform, "LICENSE"));
   await copyFile(join(directory, notices), join(platform, notices));
   await copyFile(join(directory, relinking), join(platform, relinking));
   await json(platform, {
     name,
-    version: metadata.version,
+    ...packageInfo,
+    description: `Native Sidebar client for ${target}. Installed by ${packageName}.`,
     os: [os],
     cpu: [cpu],
     files: [binary, notices, relinking],
-    license: metadata.license,
-    repository,
   });
   optionalDependencies[name] = metadata.version;
   checksums[target] = sha256;
@@ -136,15 +145,16 @@ await mkdir(launcher, { recursive: true });
 
 await copyFile("LICENSE", join(launcher, "LICENSE"));
 
+await copyFile("cli/npm/README.md", join(launcher, "README.md"));
+
 await copyFile("cli/npm/launcher.cjs", join(launcher, "launcher.cjs"));
 
 await chmod(join(launcher, "launcher.cjs"), 0o755);
 
 await json(launcher, {
   name: packageName,
-  version: metadata.version,
-  license: metadata.license,
-  repository,
+  ...packageInfo,
+  description: "The optional CLI for Sidebar, a self-hosted inbox for your team’s AI agents.",
   bin: { sidebar: "launcher.cjs" },
   files: ["launcher.cjs"],
   optionalDependencies,
