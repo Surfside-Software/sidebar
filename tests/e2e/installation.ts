@@ -196,6 +196,7 @@ export async function installation(browser: Browser, webhookUrls = "", clientHom
 
   return {
     ...device,
+    operatorSecret: config.SIDEBAR_SECRET,
     async restart(duringOutage?: (settings: typeof config, volume: string) => Promise<void>) {
       await stop();
 

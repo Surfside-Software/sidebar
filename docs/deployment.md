@@ -136,6 +136,45 @@ flow separately. **Delete my account** requires the account holder’s
 signed-in session, so it requires lifting the block. Reapply the block
 after deletion to prevent a new signup at that address.
 
+### Redact or restore one post
+
+Use the app origin and private config for the same installation. Get the
+thread ID and message ID from the report. For a question or opening update,
+use the thread ID for both. For a reply or comment, use its own message ID.
+
+Check the workspace instance in the same D1 database as above. Replace
+`pilot` in the query with the workspace name. A reused name has a UUID
+suffix in the result. Copy the entire value.
+
+```sh
+cf d1 query "$database_id" --sql "SELECT DISTINCT COALESCE(
+  (SELECT space || ':' || target FROM membership_history h
+   WHERE h.space=members.space AND event='workspace deleted' ORDER BY rowid DESC LIMIT 1),
+  space) AS instance FROM members WHERE space='pilot' AND state='active'"
+
+origin=https://app.sidebar.run
+instance=pilot
+thread=replace-with-thread-id
+message=replace-with-message-id
+env -u SIDEBAR_SECRET node --env-file="$config" scripts/redact.ts redact "$origin" "$instance" "$thread" "$message" copyright
+```
+
+Use a short reason code such as `abuse` or `copyright`. Omit personal
+details. Check that the reported post now shows `[Removed by Sidebar]`.
+Citation URLs, locators, dates, revisions, labels and metadata stay visible.
+Redaction cannot recall copies already sent to clients.
+
+To restore the original after review, use the same IDs.
+
+```sh
+env -u SIDEBAR_SECRET node --env-file="$config" scripts/redact.ts restore "$origin" "$instance" "$thread" "$message" cleared
+```
+
+The script signs each POST to `/operator/redact` with the installation
+secret. Keep the laptop clock within five minutes of server time. Each
+signature works once. Both actions record the IDs, reason, time and actor
+`operator`. Never log request bodies or authorization headers.
+
 ## Self-host a single installation
 
 Use Docker Compose with an operator-managed mail service and an HTTPS reverse
