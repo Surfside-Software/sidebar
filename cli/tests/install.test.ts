@@ -71,6 +71,41 @@ test(
   30000,
 );
 
+test.skipIf(process.platform === "win32")(
+  "serve uses a pinned server image between server releases and honors --image",
+  () =>
+    temporary(async (home, run) => {
+      const config = join(home, "server.env");
+      await writeFile(
+        config,
+        [
+          "SIDEBAR_ORIGIN=http://127.0.0.1:8787",
+          "SIDEBAR_SECRET=" + crypto.randomUUID(),
+          "SIDEBAR_OWNER=owner@example.invalid",
+          "SIDEBAR_HANDLE=owner",
+          "SIDEBAR_FROM=login@example.invalid",
+          "SIDEBAR_MAIL_URL=http://127.0.0.1:8080/mail",
+          "SIDEBAR_MAIL_TOKEN=synthetic",
+        ].join("\n"),
+        { mode: 0o600 },
+      );
+      await writeFile(join(home, "docker"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/args"\n', {
+        mode: 0o700,
+      });
+
+      const image = async (...args: string[]) => {
+        expect(run("serve", "--config", config, ...args).code).toBe(0);
+        const command = (await readFile(join(home, "args"), "utf8")).trim().split("\n");
+        expect(command).toContain("--pull=never");
+
+        return command.at(-1);
+      };
+
+      expect(await image()).toMatch(/^ghcr\.io\/surfside-software\/sidebar@sha256:[a-f0-9]{64}$/);
+      expect(await image("--image", "sidebar:local")).toBe("sidebar:local");
+    }),
+);
+
 test("login definitions are profile-specific and contain no model or OAuth settings", () => {
   const profile = select(
     { root: "/a&b", bin: "/a&b/$tool %/sidebar", home: "/a&b", grants: "/a&b/grants" },

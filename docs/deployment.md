@@ -113,9 +113,10 @@ docker pull "$SIDEBAR_IMAGE"
 sidebar serve --config "$PWD/.env" --image "$SIDEBAR_IMAGE" --data "$HOME/sidebar-data"
 ```
 
+Without `--image`, the v0.1.1 client looks for the signed v0.1.0 server
+image by digest. The v0.1.0 client looks for the `:0.1.0` tag instead.
 For a local build, run `docker build -t sidebar:local .` from the checkout
-and pass `--image sidebar:local`. Without `--image`, the client looks for
-`ghcr.io/surfside-software/sidebar` tagged with the client version.
+and pass `--image sidebar:local`.
 
 To run without Docker, install dependencies as in the
 [development guide](development.md) and use Node 26.14 or later with the

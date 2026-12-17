@@ -16,6 +16,10 @@ interface ServerOptions {
   readonly port: number;
 }
 
+// Client releases can ship independently of the signed v0.1.0 server image.
+const defaultImage =
+  "ghcr.io/surfside-software/sidebar@sha256:9706c54d3f168e144db0ff60984046165a73bb069069650cd50554c735e74bc9";
+
 const Image = Schema.String.check(
   Schema.isPattern(/^[a-z0-9][a-z0-9._:/-]*(?::[a-zA-Z0-9._-]+|@sha256:[a-f0-9]{64})$/),
 );
@@ -82,7 +86,7 @@ export const serve = ({ config, data, runtime, image, port }: ServerOptions) =>
         parseVersion(await readFile(join(runtime, "package.json"), "utf8"));
         args.push(join(runtime, "scripts", "standalone.ts"), volume, String(port));
       } else {
-        const tag = image || "ghcr.io/surfside-software/sidebar:" + packageJson.version;
+        const tag = image || defaultImage;
 
         if (!Schema.is(Image)(tag) || tag.endsWith(":latest") || /[,"\r\n]/.test(volume))
           throw invalid("Use a versioned image or digest and an ordinary directory name.");
