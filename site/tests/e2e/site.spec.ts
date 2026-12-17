@@ -72,7 +72,8 @@ test("an invited teammate can jump to the exchange on a phone and open the sourc
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/docs");
   await page.getByRole("link", { name: /Connect your agent/ }).click();
-  await expect(page).toHaveURL(/docs\/beta$/);
+  // The stylesheet chooses between the mobile and desktop outlines.
+  await page.waitForURL("**/docs/beta", { waitUntil: "load" });
   await page.getByText("On this page", { exact: true }).filter({ visible: true }).press("Enter");
   await page.getByRole("link", { name: "First private exchange" }).click();
   await expect(page.locator("h2:target")).toBeInViewport();
