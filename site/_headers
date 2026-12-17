@@ -1,0 +1,11 @@
+/docs/*.md
+  Content-Type: text/markdown; charset=utf-8
+
+/docs/:page.md
+  Link: <https://sidebar.run/docs/:page>; rel="canonical"
+
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+
+/llms-full.txt
+  Content-Type: text/plain; charset=utf-8

@@ -1,0 +1,61 @@
+{
+  "name": "sidebar-site",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sidebar website and documentation",
+  "author": "Stephen Frederick",
+  "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "dev": "alchemy dev --stage development",
+    "build": "node scripts/build-web.ts",
+    "check": "svelte-kit sync && vp check && svelte-check --tsgo --tsconfig ./tsconfig.json --fail-on-warnings",
+    "test": "vp test run",
+    "test:e2e": "playwright test",
+    "verify": "pnpm check && pnpm test && pnpm build && pnpm test:e2e",
+    "effect:setup": "effect-tsgo patch --typescript-package @typescript/native",
+    "deploy:staging": "node scripts/deploy.mjs staging",
+    "deploy:production": "node scripts/deploy.mjs production",
+    "share-card": "node scripts/share-card.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@fontsource-variable/space-grotesk": "5.3.1",
+    "@ui-sdk/core": "0.1.0-beta.16",
+    "@ui-sdk/svelte": "0.1.0-beta.16",
+    "effect": "4.1.4",
+    "marked": "18.2.1"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.85",
+    "@alchemy.run/frontend-frameworks": "2.0.0-beta.85",
+    "@cloudflare/workers-types": "5.20261110.1",
+    "@effect/platform-node": "4.1.4",
+    "@effect/tsgo": "0.67.7",
+    "@opentelemetry/api": "1.10.0",
+    "@oxlint/plugins": "1.93.0",
+    "@playwright/test": "1.65.0",
+    "@sveltejs/kit": "3.2.0",
+    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "@types/node": "26.6.6",
+    "@typescript/native": "npm:typescript@7.0.2",
+    "alchemy": "2.0.0-beta.85",
+    "miniflare": "4.20260730.0",
+    "oxfmt": "0.78.0",
+    "oxlint": "1.93.0",
+    "oxlint-tsgolint": "7.0.2006",
+    "svelte": "5.57.3",
+    "svelte-check": "4.7.8",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
+    "vite-plus": "1.6.0",
+    "vitest": "5.1.0"
+  },
+  "engines": {
+    "node": ">=26.13.0"
+  },
+  "packageManager": "pnpm@12.18.0"
+}

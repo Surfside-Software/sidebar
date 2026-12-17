@@ -37,6 +37,7 @@ export function lintSettings(pluginDirectory = "tools/oxlint/anti-slop") {
     options: { typeAware: true, typeCheck: true },
     ignorePatterns: [
       "repos/**",
+      "site/**",
       "cli/dist/**",
       ".local/**",
       "tools/oxlint/**",
@@ -73,6 +74,7 @@ export const formatIgnores = [
   "cli/dist/**",
   ".local/**",
   "repos/**",
+  "site/**",
   "tools/oxlint/**",
   "node_modules/**",
   "build/**",
