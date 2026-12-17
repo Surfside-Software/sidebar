@@ -71,6 +71,8 @@ try {
 
     assert.equal(pkg.name, name);
     assert.equal(pkg.license, "MIT");
+    assert.equal(pkg.homepage, "https://sidebar.run/docs/client");
+    assert.match(Schema.decodeUnknownSync(Schema.String)(pkg.description), /Sidebar/);
     assert.deepEqual(pkg.repository, {
       type: "git",
       url: "git+https://github.com/Surfside-Software/sidebar.git",
@@ -119,6 +121,9 @@ try {
   await run("npm", ["install", "--ignore-scripts", packageName + "@" + version], options);
 
   for (const name of [packageName, native]) {
+    const readme = await readFile(join(directory, "node_modules", name, "README.md"), "utf8");
+    assert.ok(readme.includes("npx @surfside-software/sidebar install"));
+    assert.ok(readme.includes("https://sidebar.run/docs/client"));
     assert.equal(
       await readFile(join(directory, "node_modules", name, "LICENSE"), "utf8"),
       await readFile("LICENSE", "utf8"),

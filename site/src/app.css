@@ -31,6 +31,9 @@ body {
   margin: auto;
   overflow-wrap: anywhere;
 }
+#site {
+  display: contents;
+}
 h1,
 h2,
 h3,

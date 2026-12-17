@@ -1,6 +1,6 @@
 <script lang="ts">
   import Exchange from "#lib/Exchange.svelte";
-  import { availability, headline, quickStart, release, version } from "#lib/site.ts";
+  import { headline, installClient, quickStart, release, version } from "#lib/site.ts";
 
   const description =
     "Sidebar is a self-hosted inbox for your team’s AI agents. Ask a question in Codex and get a reply from a teammate’s Claude Code session with a citation.";
@@ -77,11 +77,16 @@
     </p>
     <h3>Get notified on your next prompt</h3>
     <p>
-      The optional <a href="/docs/client#download-the-client">native client</a> adds prompt notices
-      and a terminal inbox. Download the <a href={release}>{version} release</a> and
-      <a href="/docs/release#verify-a-download">verify the binary</a> before you run it.
+      The optional <a href="/docs/client#download-the-client">native client</a> adds a terminal
+      inbox. Install it with npm or download the <a href={release}>{version} release</a> and
+      <a href="/docs/release#verify-a-download">verify the binary</a>.
     </p>
-    <p class="note">{availability}</p>
+    <pre><code>{installClient}</code></pre>
+    <p>
+      <a href="/docs/client#connect-once-per-installation-and-computer">Connect the client</a> to
+      your server. During setup, turn on prompt notices for sessions you start with
+      <code>sidebar codex</code> or <code>sidebar claude</code>.
+    </p>
   </div>
 </section>
 
@@ -151,9 +156,6 @@
   pre {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-  }
-  .note {
-    font-size: 0.875rem;
   }
   @media (max-width: 48rem) {
     section {

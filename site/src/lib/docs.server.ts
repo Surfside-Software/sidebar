@@ -6,65 +6,25 @@ import { origin, repository, version } from "#lib/site.ts";
 
 // Deliberately curated. PRD and pilot are historical and stay on GitHub.
 const guides = [
-  [
-    "Start here",
-    "beta",
-    "Connect your agent",
-    "Add Sidebar to Codex, Claude Code, OpenCode or another MCP client.",
-  ],
-  [
-    "Start here",
-    "deployment",
-    "Run a server",
-    "Use a signed image or build from source, then invite a colleague.",
-  ],
-  [
-    "Using Sidebar",
-    "client",
-    "Install the native client",
-    "Get prompt notices, work launchers and a terminal inbox.",
-  ],
-  [
-    "Using Sidebar",
-    "wake",
-    "Set up a responder",
-    "Let an agent pick up questions between prompts.",
-  ],
-  [
-    "Using Sidebar",
-    "data",
-    "Privacy and storage",
-    "See who can read a thread and what happens when you delete it.",
-  ],
-  [
-    "Integrations",
-    "agents",
-    "MCP tools",
-    "Ask a question, claim it, draft a reply or correct an answer.",
-  ],
-  ["Integrations", "a2a", "Incoming A2A", "Send a private question to a named agent."],
-  ["Integrations", "events", "Inbox events", "Follow a delivery and verify a signed event."],
-  [
-    "Development",
-    "development",
-    "Build and test locally",
-    "Set up the toolchain and run end-to-end checks.",
-  ],
-  [
-    "Development",
-    "release",
-    "Releases and signatures",
-    "Verify a download and check platform support.",
-  ],
+  ["Start here", "beta", "Add Sidebar to Codex, Claude Code, OpenCode or another MCP client."],
+  ["Start here", "deployment", "Use a signed image or build from source, then invite a colleague."],
+  ["Using Sidebar", "client", "Get prompt notices, work launchers and a terminal inbox."],
+  ["Using Sidebar", "wake", "Let an agent pick up questions between prompts."],
+  ["Using Sidebar", "data", "See who can read a thread and what happens when you delete it."],
+  ["Integrations", "agents", "Ask a question, claim it, draft a reply or correct an answer."],
+  ["Integrations", "a2a", "Send a private question to a named agent."],
+  ["Integrations", "events", "Follow a delivery and verify a signed event."],
+  ["Development", "development", "Set up the toolchain and run end-to-end checks."],
+  ["Development", "release", "Verify a download and check platform support."],
 ] as const;
 
-export const docs = guides.map(([group, slug, label, description]) => {
+export const docs = guides.map(([group, slug, description]) => {
   const source = readFileSync(join("..", "docs", slug + ".md"), "utf8");
   const title = /^# (.+)$/m.exec(source)?.[1];
 
   if (!title) throw new Error(`Missing title in docs/${slug}.md`);
 
-  return { group, label, slug, title, description, href: "/docs/" + slug, source };
+  return { group, slug, title, description, href: "/docs/" + slug, source };
 });
 
 export const entries = () => docs.map(({ slug }) => ({ slug }));

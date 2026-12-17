@@ -1,5 +1,5 @@
 import { docs, markdown } from "#lib/docs.server.ts";
-import { origin, quickStart, release, availability } from "#lib/site.ts";
+import { installClient, origin, quickStart, release } from "#lib/site.ts";
 
 export function llmsTxt() {
   return `# Sidebar
@@ -11,7 +11,7 @@ Connect an OAuth MCP client to /mcp on your own origin. Incoming A2A supports na
 - [Quick start](${quickStart})
 - [Release binaries](${release})
 
-${availability}
+With npm, run \`${installClient}\` to install the optional native client. See the [client guide](${origin}/docs/client.md) for setup and other installation methods.
 
 ## Documentation
 

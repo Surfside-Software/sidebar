@@ -1,4 +1,4 @@
-# Running Sidebar
+# Run a server
 
 Run a server, sign in and invite a colleague. Your server stores the
 questions, drafts and citations. The [original documents stay where they
@@ -72,10 +72,20 @@ volume and rebuild the previous release.
 
 ### Signed server image
 
-For Linux x64 or ARM64, use Docker Compose 2.24.4 or later and the
-[configuration above](#configure-the-server). [Verify the image with Cosign](release.md#verify-the-server-image)
-in the same shell. The verification command sets `SIDEBAR_IMAGE` to the
-signed digest on success.
+On Linux x64 or ARM64, use Docker Compose 2.24.4 or later and Cosign 3.
+[Configure the server](#configure-the-server), then
+[verify the image](release.md#verify-the-server-image) in the same shell.
+Stop if verification fails.
+
+Save the verified image in your private `.env` so Compose can use it
+after you close the terminal. Print the setting with this command.
+
+```sh
+printf 'SIDEBAR_IMAGE=%s\n' "${SIDEBAR_IMAGE:?Verify the image first}"
+```
+
+Copy the output into `.env`, replacing any existing `SIDEBAR_IMAGE` line.
+Use the full reference including `@sha256:` and the digest.
 
 Run these commands from the checkout. The second Compose file removes
 the build step. Use both files for subsequent commands.
@@ -86,10 +96,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/healthz
 ```
 
 Expect `204`, then [sign in and invite a colleague](#sign-in-and-invite-a-colleague).
-Keep the verified image reference with your configuration. Before upgrading,
-[back up the volume](#offline-export-and-recovery), verify the new digest
-and start Compose with that reference. To roll back, restore the backup
-to a clean volume and use the previous digest.
+Before upgrading, [back up the volume](#offline-export-and-recovery),
+verify the new digest and update `.env`. Shell variables override `.env`.
+Run `unset SIDEBAR_IMAGE` before restarting Compose to use the saved value.
+To roll back, restore the backup to a clean volume and use the previous digest.
 
 ### Foreground server
 
@@ -128,7 +138,8 @@ migrations. Test mail separately by opening `/pilot` on your origin and
 signing in as the configured owner. Codes expire after five minutes.
 Use `/connect?code` to enter an existing code if you closed the tab.
 
-Invite a colleague under **Filters and tools → Workspace**. To retry after
+Open **Filters and tools** (the sliders at the top right), choose
+**Workspace** and invite a colleague. To retry after
 a mail provider failure, use the same email and handle. Each person signs
 in, accepts their invitations and [connects an agent](beta.md). Sign-in
 codes, grants and membership belong to this installation.

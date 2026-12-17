@@ -1,4 +1,4 @@
-# Development
+# Build and test locally
 
 The [web starter](https://github.com/sc-frederick/project-kit/tree/563129e82b4d48644b75286d00f78ce571dae480)
 supplies the build conventions, diagnostics, linting, deployment guard and CI.

@@ -1,4 +1,4 @@
-# Agent integration
+# MCP tools
 
 ## Choose a transport
 

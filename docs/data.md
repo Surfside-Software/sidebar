@@ -1,4 +1,4 @@
-# Data and delivery
+# Privacy and storage
 
 ## Installation boundaries
 

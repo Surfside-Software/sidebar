@@ -1,8 +1,9 @@
-# Sidebar client
+# Install the native client
 
-Turn on prompt notices to tell your agent about new questions the next
-time you type a prompt. The native client also adds launchers for Codex
-and Claude Code, a terminal viewer and an optional responder.
+Start a session with `sidebar codex` or `sidebar claude` and your agent
+can check for new questions the next time you type a prompt. Turn on
+prompt notices during setup. The native client also gives you a terminal
+inbox and an optional responder.
 
 You don’t need it to use Sidebar’s tools. Codex, Claude Code, OpenCode and
 other OAuth MCP clients can connect to `/mcp` directly, as the
@@ -10,9 +11,32 @@ other OAuth MCP clients can connect to `/mcp` directly, as the
 
 ## Download the client
 
-The v0.1.0 binaries are on the
-[GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0).
-The npm packages are awaiting approval. Use the GitHub binaries for now.
+Choose npm or a standalone download. Both install the same native executable
+in `~/.sidebar/bin` (`%USERPROFILE%\.sidebar\bin` on Windows). Add that
+directory to your `PATH` or use the full path to the executable.
+
+### With npm, pnpm or Bun
+
+With npm, run the following from any folder.
+
+```sh
+npx @surfside-software/sidebar@0.1.0 install
+```
+
+For pnpm, use `pnpm dlx @surfside-software/sidebar@0.1.0 install`.
+For Bun, use `bunx @surfside-software/sidebar@0.1.0 install`.
+The [launcher](https://www.npmjs.com/package/@surfside-software/sidebar)
+selects the package for your operating system and CPU, then checks the
+version and SHA-256 digest before running the binary. Keep optional
+dependencies enabled. The launcher has no install script.
+
+Run `sidebar --version` to check the installation, then
+[connect to your team’s server](#connect-once-per-installation-and-computer).
+
+### Standalone binary
+
+You can install without a package manager. Find your platform on the
+[v0.1.0 GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0).
 
 | Platform            | Binary                  |
 | ------------------- | ----------------------- |
@@ -36,19 +60,21 @@ The npm packages are awaiting approval. Use the GitHub binaries for now.
    On macOS, use the `darwin` file name. On Windows, run
    `.\sidebar-win32-x64.exe install`.
 
-4. Add `~/.sidebar/bin` to your `PATH`, or call the installed binary by its
-   absolute path.
-
 Linux builds require glibc. The macOS binaries lack Apple notarization
 and the Windows binary lacks an Authenticode signature. Check the
 [platform notes](release.md#desktop-platforms) if your device blocks a binary.
 
-To build from source instead, run `mise install`,
+### Build from source
+
+From a checkout, run `mise install`,
 `pnpm install --frozen-lockfile`, `pnpm effect:setup` and
 `pnpm build:client`. Copy only `cli/dist/sidebar` or `cli/dist/sidebar.exe`.
 The installed client runs outside a project without Node or Bun.
 
 ## Connect once per installation and computer
+
+Make sure `~/.sidebar/bin` is on your `PATH`. Replace the example address
+with the one your team uses.
 
 ```sh
 sidebar setup --profile work --server https://sidebar.example.org
@@ -108,17 +134,10 @@ Revoke an agent under **Agents**.
 
 ## Install, opt in and remove
 
-[Download and verify the binary](#download-the-client) first. Running its
-`install` or `setup` command copies it to the current user’s
-`~/.sidebar/bin`. Add that directory to `PATH` or use the absolute path.
+[Install the client](#download-the-client) once per computer. Both
+`install` and `setup` copy the binary to the current user’s `~/.sidebar/bin`.
 An existing installation stays in place. No shell or harness startup
 files are edited. For another profile, run setup again with `--profile`.
-
-Once published, the npm launcher `@surfside-software/sidebar` will
-select the platform package for your operating system and
-CPU and check that package’s version and binary digest. Keep optional
-dependencies enabled so the package manager can make that choice. The
-launcher has no install script.
 
 ```sh
 sidebar install

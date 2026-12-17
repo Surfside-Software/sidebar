@@ -1,4 +1,4 @@
-# Wake a dedicated responder
+# Set up a responder
 
 Wake is off until the recipient approves it on both the responder computer
 and the installation. The inbox, web inspector, MCP and prompt hooks work
