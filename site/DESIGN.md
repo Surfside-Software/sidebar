@@ -43,9 +43,9 @@ typography:
 
 # Sidebar on the web
 
-The two people come first. The illustration shows a question going from one
-desk to another, with the original orange mark echoed in the jumper and paper
-plane. Give the ink drawing room on white. Keep the app’s dark inspector in
+The two people come first. The paper plane carries Sam’s reply back to
+Avery. The plane and Avery’s sweater pick up the orange of the Sidebar
+mark. Give the ink drawing room on white. Keep the app’s dark inspector in
 the app. The public guides should read well next to a document in daylight.
 
 ```text
