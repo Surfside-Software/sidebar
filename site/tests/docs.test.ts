@@ -9,7 +9,7 @@ it("includes every current guide and leaves historical material on GitHub", () =
   );
 
   expect(docs.map((doc) => doc.slug + ".md").sort()).toEqual(files.sort());
-  expect(article("wake").html).toContain("/blob/v0.1.0/docs/pilot.md");
+  expect(article("wake").html).toContain("/blob/v0.1.1/docs/pilot.md");
   expect(() => markdown("pilot")).toThrow();
 });
 
@@ -25,7 +25,7 @@ it("resolves Markdown links for agents without rewriting code examples", () => {
   }
 
   expect(full).toContain("https://sidebar.run/docs/deployment.md#offline-export-and-recovery");
-  expect(full).toContain("/blob/v0.1.0/src/hosting.ts");
+  expect(full).toContain("/blob/v0.1.1/src/hosting.ts");
 });
 
 it("publishes the checked-in guides without changing the install instructions", () => {
@@ -33,8 +33,13 @@ it("publishes the checked-in guides without changing the install instructions", 
     expect(guide.source, guide.slug).toBe(readFileSync(`../docs/${guide.slug}.md`, "utf8"));
   }
 
-  const install = "npx @surfside-software/sidebar@0.1.0 install";
+  const install = "npx @surfside-software/sidebar@0.1.1 install";
+  expect(readFileSync("../README.md", "utf8")).toContain(install);
   expect(markdown("client")).toContain(install);
+  expect(markdown("release")).toContain(
+    "npm pack --ignore-scripts @surfside-software/sidebar@0.1.1",
+  );
+  expect(markdown("deployment")).toContain("git clone --depth 1 --branch v0.1.0");
   expect(llmsFull()).not.toMatch(
     /npm packages are awaiting approval|until the npm release|planned npm package/i,
   );

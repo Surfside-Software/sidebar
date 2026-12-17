@@ -23,7 +23,7 @@ test("a private exchange ends with the approved source and leads to the quick st
   await page.goto("/");
   await expect(page.locator("h1")).toHaveText(headline);
   await expect(page.getByRole("link", { name: "Run Sidebar" })).toHaveAttribute("href", quickStart);
-  await expect(page.getByRole("link", { name: "v0.1.0 release" })).toHaveAttribute("href", release);
+  await expect(page.getByRole("link", { name: "v0.1.1 release" })).toHaveAttribute("href", release);
   await expect(page.getByRole("link", { name: "signed server image" })).toHaveAttribute(
     "href",
     "/docs/deployment#signed-server-image",
@@ -36,7 +36,7 @@ test("a private exchange ends with the approved source and leads to the quick st
     /revision C.*Revision D came in the next day/,
   ]);
   await expect(page.locator("#install")).toContainText(
-    "npx @surfside-software/sidebar@0.1.0 install",
+    "npx @surfside-software/sidebar@0.1.1 install",
   );
   await expect(page.locator("script,form")).toHaveCount(0);
   await page.keyboard.press("Tab");
@@ -89,7 +89,7 @@ test("the Worker serves each guide, its Markdown and every internal anchor", asy
   const sitemap = await (await request.get("/sitemap.xml")).text();
   const index = await (await request.get("/llms.txt")).text();
   const full = await (await request.get("/llms-full.txt")).text();
-  expect(index).toContain("npx @surfside-software/sidebar@0.1.0 install");
+  expect(index).toContain("npx @surfside-software/sidebar@0.1.1 install");
 
   const paths = [...sitemap.matchAll(/<loc>(.+?)<\/loc>/g)].map(
     (match) => new URL(match[1] ?? "").pathname,
