@@ -11,10 +11,8 @@ const site = (stage: HostedStage, widget?: Cloudflare.Turnstile.Widget) => {
 
   return Cloudflare.Website.EffectUI("Website", {
     main: "src/worker.ts",
-    domain:
-      stage === "production"
-        ? { name: domain, aliases: [hosted.production.alias], redirects: ["www.sidebar.run"] }
-        : domain,
+    // sidebar.run and www.sidebar.run belong to the marketing site in site/, not the app.
+    domain,
     workersDev: { enabled: false, previewsEnabled: false },
     assets: { runWorkerFirst: stage === "production" || workerRoutes },
     env: {
@@ -87,7 +85,7 @@ export default Alchemy.Stack(
       stage === "production"
         ? yield* Cloudflare.Turnstile.Widget("SignIn", {
             mode: "managed",
-            domains: [hosted.production.domain, hosted.production.alias],
+            domains: [hosted.production.domain],
           })
         : undefined;
 
