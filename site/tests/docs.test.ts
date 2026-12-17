@@ -39,4 +39,9 @@ it("publishes the checked-in guides without changing the install instructions", 
   expect(markdown("client")).not.toContain("npx @surfside-software/sidebar");
   expect(markdown("deployment")).toContain("docker compose up -d --build --wait");
   expect(markdown("release")).toContain("SHA256SUMS.sigstore.json");
+  expect(markdown("release")).toMatch(/ghcr\.io\/surfside-software\/sidebar@sha256:[0-9a-f]{64}/);
+  expect(markdown("deployment")).toContain("docker compose -f compose.yaml -f compose.image.yaml");
+  expect(llmsFull()).not.toMatch(
+    /(?:image|GHCR) (?:is |are )?(?:not published|unavailable)|no GHCR image/i,
+  );
 });

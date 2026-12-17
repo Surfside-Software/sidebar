@@ -4,4 +4,4 @@ export const version = "v0.1.0";
 export const release = `${repository}/releases/tag/${version}`;
 export const quickStart = `${repository}#quick-start`;
 export const headline = "Have your agent ask mine.";
-export const availability = "The npm packages and prebuilt server image aren’t published yet.";
+export const availability = "Use the GitHub binaries until the npm release is live.";

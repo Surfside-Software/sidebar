@@ -7,10 +7,11 @@ are](data.md#what-the-workspace-stores).
 ## Self-host a single installation
 
 You need Docker with Compose, a domain with an HTTPS reverse proxy, and a
-mail provider that can send sign-in codes. [Configure the server](#configure-the-server)
-before building the image from source with Docker Compose. The
-[foreground server](#foreground-server) runs the same image with
-`sidebar serve`. You can also [run the Worker on Cloudflare](#running-on-cloudflare).
+mail provider that can send sign-in codes. [Configure the server](#configure-the-server),
+then choose a [signed server image](#signed-server-image) or
+[build from source](#docker-compose). To run the server in a terminal,
+see [the foreground server](#foreground-server). You can also
+[run the Worker on Cloudflare](#running-on-cloudflare).
 
 Compose and `sidebar serve` both run the same Worker through Miniflare and
 workerd, with local SQLite files for D1 and Durable Objects. Use one replica
@@ -69,35 +70,42 @@ and keep the old image. Check out the new release, build it, then start the
 server and test sign-in. To roll back, restore the backup to a clean
 volume and rebuild the previous release.
 
-**After the signed image is published.** No GHCR image is available yet.
-Once one is, you will be able to use it with Compose 2.24.4 or later instead
-of building. [Verify the image](release.md#verify-the-server-image) in the
-same shell to set `SIDEBAR_IMAGE` to the verified image reference. The
-second file removes the build context. Use both files for subsequent
-commands.
+### Signed server image
+
+For Linux x64 or ARM64, use Docker Compose 2.24.4 or later and the
+[configuration above](#configure-the-server). [Verify the image with Cosign](release.md#verify-the-server-image)
+in the same shell. The verification command sets `SIDEBAR_IMAGE` to the
+signed digest on success.
+
+Run these commands from the checkout. The second Compose file removes
+the build step. Use both files for subsequent commands.
 
 ```sh
 docker compose -f compose.yaml -f compose.image.yaml up -d --wait
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/healthz
 ```
 
-With a published image, upgrade by verifying and selecting the new image
-instead of rebuilding, and roll back to the previous image.
+Expect `204`, then [sign in and invite a colleague](#sign-in-and-invite-a-colleague).
+Keep the verified image reference with your configuration. Before upgrading,
+[back up the volume](#offline-export-and-recovery), verify the new digest
+and start Compose with that reference. To roll back, restore the backup
+to a clean volume and use the previous digest.
 
 ### Foreground server
 
 `sidebar serve` runs the server in your terminal. It uses a local Docker
 engine and never pulls an image. [Install the native client](client.md#download-the-client)
-from the v0.1.0 GitHub release, then build the image from the checkout.
+and [verify the image](release.md#verify-the-server-image) in this shell.
+Pull it by digest before starting the server.
 
 ```sh
-docker build -t sidebar:local .
-sidebar serve --config "$PWD/.env" --image sidebar:local --data "$HOME/sidebar-data"
+docker pull "$SIDEBAR_IMAGE"
+sidebar serve --config "$PWD/.env" --image "$SIDEBAR_IMAGE" --data "$HOME/sidebar-data"
 ```
 
-Without `--image`, the client looks for `ghcr.io/surfside-software/sidebar`
-tagged with the client version. That image is not published yet, so pass
-`--image` until it is. Once it is, [verify it](release.md#verify-the-server-image),
-pull the verified digest and pass `--image "$SIDEBAR_IMAGE"`.
+For a local build, run `docker build -t sidebar:local .` from the checkout
+and pass `--image sidebar:local`. Without `--image`, the client looks for
+`ghcr.io/surfside-software/sidebar` tagged with the client version.
 
 To run without Docker, install dependencies as in the
 [development guide](development.md) and use Node 26.14 or later with the
@@ -264,9 +272,10 @@ signature works once. Both actions record the IDs, reason, time and actor
 
 ## Offline export and recovery
 
-These commands use a Compose build from source. Once a signed image is
-published and you run it, pass `-f compose.yaml -f compose.image.yaml`
-after every `docker compose` and replace `build sidebar` with `pull sidebar`.
+These commands assume a source build. With a [signed image](#signed-server-image),
+set `SIDEBAR_IMAGE` to the verified reference, pass
+`-f compose.yaml -f compose.image.yaml` after every `docker compose`
+and replace `build sidebar` with `pull sidebar`.
 
 Stop writes before copying the SQLite volume. Protect the archive like
 the database. Store a separate, private copy of the configuration,

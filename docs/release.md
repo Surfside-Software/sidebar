@@ -40,8 +40,9 @@ The first npm staging of a new name creates a **public** placeholder.
 ## Release artifacts
 
 The [v0.1.0 GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0)
-has binaries for five platforms with a signed checksum manifest. The npm packages and the GHCR
-server image are not published yet. Once published, the npm launcher
+has binaries for five platforms with a signed checksum manifest. The
+[signed server image](#verify-the-server-image) supports Linux x64 and ARM64.
+The npm packages are awaiting approval. Once published, the launcher
 `@surfside-software/sidebar` will select one of five optional packages.
 
 | GitHub binary           | Planned npm package                       |
@@ -105,7 +106,7 @@ On macOS, use `shasum -a 256 sidebar-darwin-arm64` for Apple silicon or
 the matching entry in the verified manifest before running the binary.
 
 The release’s `packages.sha256` lists the npm tarballs from the same build.
-The packages are not on npm yet. To check the tarballs, verify
+To check the staged tarballs before publication, verify
 `packages.sha256` with `packages.sha256.sigstore.json` and the same client
 identity, then run `sha256sum --check packages.sha256` in the folder with
 all six tarballs. Confirm the expected release version before installing.
@@ -115,26 +116,30 @@ The standalone updater expects a trusted SHA-256 supplied by the operator.
 
 ## Verify the server image
 
-The GHCR image is not published yet. Until it is, build the image from
-source as the [deployment guide](deployment.md#docker-compose) describes.
-These steps apply once the image is available.
-
-Find the multi-platform digest for `ghcr.io/surfside-software/sidebar:0.1.0`
-with `docker buildx imagetools inspect ghcr.io/surfside-software/sidebar:0.1.0`.
-Use the top-level `Digest` value, including `sha256:`. Verify it with Cosign 3
-before using the image in [Compose or `sidebar serve`](deployment.md).
+The [v0.1.0 server image](https://github.com/orgs/Surfside-Software/packages/container/sidebar/1790620842?tag=0.1.0)
+uses one signed index for Linux x64 and ARM64. The
+[release workflow](https://github.com/Surfside-Software/sidebar/actions/runs/50125356205)
+built and verified the image. Use Cosign 3 to check the index against
+the expected GitHub Actions identity.
 
 ```sh
-DIGEST=sha256:replace-with-the-index-digest
+unset SIDEBAR_IMAGE
+image=ghcr.io/surfside-software/sidebar@sha256:9706c54d3f168e144db0ff60984046165a73bb069069650cd50554c735e74bc9
 workflow=https://github.com/Surfside-Software/sidebar/.github/workflows
 cosign verify --certificate-identity "$workflow/image.yml@refs/heads/main" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  "ghcr.io/surfside-software/sidebar@$DIGEST" &&
-  export SIDEBAR_IMAGE="ghcr.io/surfside-software/sidebar@$DIGEST"
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com "$image" &&
+  export SIDEBAR_IMAGE="$image"
 ```
 
-GHCR receives the image before signing. If verification fails, stop
-distribution and investigate that digest. Do not overwrite the tag.
+If verification fails, stop. A successful check sets `SIDEBAR_IMAGE` for
+[Docker Compose](deployment.md#signed-server-image) or
+[`sidebar serve`](deployment.md#foreground-server) in this shell.
+
+For a new release, inspect the version tag with
+`docker buildx imagetools inspect ghcr.io/surfside-software/sidebar:0.1.0`,
+substituting the new version. Verify the top-level index digest before
+updating the example. GHCR receives the image before signing. If signing
+fails, investigate that digest and keep the tag intact.
 
 ## Desktop platforms
 

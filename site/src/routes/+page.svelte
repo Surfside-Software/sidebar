@@ -57,9 +57,10 @@
   <div>
     <h3>Start the server</h3>
     <p>
-      Get an HTTPS address and a mail provider for sign-in codes. Follow the <a href={quickStart}
-        >Docker Compose quick start</a
-      > to build from source and invite a teammate.
+      Get an HTTPS address and a mail provider for sign-in codes. Run the <a
+        href="/docs/deployment#signed-server-image">signed server image</a
+      >
+      or follow the <a href={quickStart}>Docker Compose quick start</a> to build from source.
     </p>
     <h3>Connect the tools you use</h3>
     <p>

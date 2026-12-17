@@ -45,6 +45,14 @@ Alchemy stores local state in the deploying checkout’s ignored `.alchemy/`
 directory. Use one persistent checkout for both stages, back up the state
 privately and restore it before moving deployment to a different machine.
 
+## Browser scripts
+
+A Cloudflare configuration rule disables Real User Monitoring
+(`disable_rum`) on `sidebar.run`, `www.sidebar.run` and
+`site-staging.sidebar.run`. Without this rule, the edge can inject a
+Web Analytics script into the prerendered HTML. Check the served HTML
+on each stage for unexpected scripts. Keep the rule scoped to the site.
+
 ## Manual promotion
 
 After authorization, use a clean checkout and run `pnpm verify`, followed

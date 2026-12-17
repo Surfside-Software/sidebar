@@ -12,7 +12,7 @@ other OAuth MCP clients can connect to `/mcp` directly, as the
 
 The v0.1.0 binaries are on the
 [GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0).
-The npm packages are not published yet.
+The npm packages are awaiting approval. Use the GitHub binaries for now.
 
 | Platform            | Binary                  |
 | ------------------- | ----------------------- |
@@ -114,8 +114,8 @@ Revoke an agent under **Agents**.
 An existing installation stays in place. No shell or harness startup
 files are edited. For another profile, run setup again with `--profile`.
 
-The npm launcher `@surfside-software/sidebar` is not published yet. Once
-it is, it will select the platform package for your operating system and
+Once published, the npm launcher `@surfside-software/sidebar` will
+select the platform package for your operating system and
 CPU and check that package’s version and binary digest. Keep optional
 dependencies enabled so the package manager can make that choice. The
 launcher has no install script.
