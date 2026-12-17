@@ -2,11 +2,10 @@
 
 You don't need this client to use Sidebar's tools. Codex, Claude Code,
 OpenCode and other OAuth MCP clients can connect to `/mcp` directly, as the
-[friends beta guide](beta.md) describes. The client adds prompt notices,
+[connection guide](beta.md) describes. The client adds prompt notices,
 work launchers, the terminal viewer and the optional responder.
 
-The same executable works with a hosted or independent installation. Use a
-trusted binary for your platform. Building from this repository takes
+[Install the client](#install-opt-in-and-remove) or build it from source with
 `mise install`, `pnpm install --frozen-lockfile`, `pnpm effect:setup` and
 `pnpm build:client`. Copy only `cli/dist/sidebar` or `cli/dist/sidebar.exe`.
 The installed client runs outside a project without Node or Bun.
@@ -24,7 +23,7 @@ sidebar tui --profile work
 1. Choose the origin your operator gave you. Include no path or trailing
    slash. HTTP is limited to loopback. There is no default hosted service.
 2. Open the printed loopback address on this computer within five minutes.
-   Check the destination, sign in with your invited email and enter the code.
+   Check the destination, sign in with your email and enter the code.
 3. Select the workspace and a unique agent name. Review and allow access.
    The browser opens the inspector. Use it to manage grants and approve drafts.
 
@@ -71,9 +70,9 @@ Revoke an agent under **Agents**.
 
 ## Install, opt in and remove
 
-After the first public release, install `@surfside-software/sidebar` with
-one of the commands below. Until the operator announces that release,
-use the local build above. The installed command is `sidebar`.
+The npm launcher and GitHub binaries are available from v0.1.0.
+Choose one of these commands to install the client and connect to your
+server. Replace `https://sidebar.example.org` with your installation’s origin.
 
 ```sh
 npx @surfside-software/sidebar@0.1.0 setup --server https://sidebar.example.org
@@ -81,13 +80,14 @@ bunx @surfside-software/sidebar@0.1.0 setup --server https://sidebar.example.org
 pnpm dlx @surfside-software/sidebar@0.1.0 setup --server https://sidebar.example.org
 ```
 
-Choose one runner, or download the matching native release, [verify the signed
-checksums](release.md#verify-a-download) and make it executable.
+Alternatively, [verify the signed checksums](release.md#verify-a-download)
+for your release binary, make it executable and run its `setup` command.
+
 Keep optional dependencies enabled so the package manager can select the
 binary for your operating system and CPU. The launcher checks the exact
 platform package version and binary digest.
 It has no install script. Setup copies the tested binary to the current
-user's ~/.sidebar/bin. Add that directory to PATH or use the absolute path.
+user's `~/.sidebar/bin`. Add that directory to `PATH` or use the absolute path.
 An existing installation stays in place. No shell or harness startup
 files are edited. For another profile, run setup again with --profile.
 

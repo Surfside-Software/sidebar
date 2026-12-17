@@ -1,5 +1,7 @@
 # Pilot evidence
 
+The hosted pilot has ended. Sidebar is now self-hosted.
+
 ## December 15, 2026 UTC
 
 The expanded rehearsal used temporary installations, synthetic mail,
@@ -122,7 +124,7 @@ client on Windows.
 
 ## Still to verify
 
-- Friends connecting the remote MCP path to the hosted pilot from macOS and
+- People connecting to a self-hosted installation over MCP from macOS and
   Windows, including a Codex tool call after sign-in.
 - `npx`, `bunx` and `pnpm dlx` installing the launcher on Windows. CI runs
   the launcher on Windows but serves the package runners only on Linux and

@@ -1,9 +1,9 @@
 # Sidebar
 
-Read docs/PRD.md for the pilot scope. The development demo is separate
-from the invite-only pilot. Keep the synthetic mailbox and demo endpoints
-on loopback. Staging and production each require explicit authorization and
-passing auth tests. Deploy a change to staging before production.
+Read docs/PRD.md for the original pilot scope. Keep the synthetic mailbox
+and demo endpoints on loopback. Staging is the maintainer's private,
+invite-only installation. Deploying there requires explicit authorization
+and passing auth tests. Surfside does not operate a production installation.
 
 Use pnpm and Vite+. Run `mise install` and use `mise exec --` when the shell's
 Node differs from .node-version. Run `pnpm effect:setup` after a fresh install
