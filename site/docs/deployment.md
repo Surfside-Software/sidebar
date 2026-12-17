@@ -47,6 +47,12 @@ privately and restore it before moving deployment to a different machine.
 
 ## Browser scripts
 
+The site’s [response headers](../_headers) allow local styles, images and fonts.
+Keep styles in stylesheets and scripts out of the generated pages. Browsers
+remember HTTPS for one day on the site hostname only. Check the
+[security contact](../static/.well-known/security.txt) on each release and
+renew it before the listed expiry date.
+
 A Cloudflare configuration rule disables Real User Monitoring
 (`disable_rum`) on `sidebar.run`, `www.sidebar.run` and
 `site-staging.sidebar.run`. Without this rule, the edge can inject a

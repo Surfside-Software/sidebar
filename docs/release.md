@@ -1,17 +1,17 @@
-# Release Sidebar
+# Releases and signatures
 
-Downloaded a binary? [Verify it](#verify-a-download) before you run it, and
-check the [desktop platform notes](#desktop-platforms) if your system
-blocks it. The v0.1.0 binaries and signed checksums are available on GitHub.
-The rest of this page is for maintainers who build and publish releases.
+[Install the native client](client.md#download-the-client) with npm or
+[verify a standalone download](#verify-a-download). Check the
+[desktop platform notes](#desktop-platforms) if your system blocks it.
+Server operators can [verify the signed container image](#verify-the-server-image).
+
+## Before distribution
 
 Pull requests run tests only. A manual build defaults to **assemble** and
 keeps its artifacts in GitHub Actions for seven days. Do not sign, stage
 or publish without explicit authorization. Public Sigstore logs record the
 workflow identity, repository, commit and digest even for a private draft.
 The first npm staging of a new name creates a **public** placeholder.
-
-## Before distribution
 
 - Use a reviewed commit on main. Protect the GitHub `release` environment
   with required reviewers and restrict it to main. Check the version in
@@ -42,10 +42,11 @@ The first npm staging of a new name creates a **public** placeholder.
 The [v0.1.0 GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0)
 has binaries for five platforms with a signed checksum manifest. The
 [signed server image](#verify-the-server-image) supports Linux x64 and ARM64.
-The npm packages are awaiting approval. Once published, the launcher
-`@surfside-software/sidebar` will select one of five optional packages.
+The [npm launcher](https://www.npmjs.com/package/@surfside-software/sidebar)
+selects one of five optional packages. Each contains the same binary
+as the corresponding GitHub download.
 
-| GitHub binary           | Planned npm package                       |
+| GitHub binary           | npm package                               |
 | ----------------------- | ----------------------------------------- |
 | `sidebar-linux-x64`     | `@surfside-software/sidebar-linux-x64`    |
 | `sidebar-linux-arm64`   | `@surfside-software/sidebar-linux-arm64`  |
@@ -105,13 +106,25 @@ On macOS, use `shasum -a 256 sidebar-darwin-arm64` for Apple silicon or
 `certutil -hashfile sidebar-win32-x64.exe SHA256`. Compare the result to
 the matching entry in the verified manifest before running the binary.
 
-The release’s `packages.sha256` lists the npm tarballs from the same build.
-To check the staged tarballs before publication, verify
-`packages.sha256` with `packages.sha256.sigstore.json` and the same client
-identity, then run `sha256sum --check packages.sha256` in the folder with
-all six tarballs. Confirm the expected release version before installing.
-Once published, the npm launcher will check the platform binary against
-the digest in its own manifest.
+The release’s `packages.sha256` lists the six npm tarballs from the same
+build. To check a package yourself, download that manifest and
+`packages.sha256.sigstore.json` into an empty folder. On Linux, verify
+the manifest and compare the launcher archive against it.
+
+```sh
+set -eu
+issuer=https://token.actions.githubusercontent.com
+workflow=https://github.com/Surfside-Software/sidebar/.github/workflows
+cosign verify-blob --bundle packages.sha256.sigstore.json \
+  --certificate-identity "$workflow/client.yml@refs/heads/main" \
+  --certificate-oidc-issuer "$issuer" packages.sha256
+npm pack --ignore-scripts @surfside-software/sidebar@0.1.0
+grep -F '  ./surfside-software-sidebar-0.1.0.tgz' packages.sha256 | sha256sum --check -
+```
+
+For a full release check, run `sha256sum --check packages.sha256` in
+the folder with all six tarballs. The npm launcher checks the platform
+binary against the digest in its own manifest.
 The standalone updater expects a trusted SHA-256 supplied by the operator.
 
 ## Verify the server image
@@ -119,7 +132,9 @@ The standalone updater expects a trusted SHA-256 supplied by the operator.
 The [v0.1.0 server image](https://github.com/orgs/Surfside-Software/packages/container/sidebar/1790620842?tag=0.1.0)
 uses one signed index for Linux x64 and ARM64. The
 [release workflow](https://github.com/Surfside-Software/sidebar/actions/runs/50125356205)
-built and verified the image. Use Cosign 3 to check the index against
+built the image from [`32c7bdc`](https://github.com/Surfside-Software/sidebar/commit/32c7bdc81e22bf49657adb92fee8c274750cd7c1).
+The server code matches the [v0.1.0 tag](https://github.com/Surfside-Software/sidebar/tree/v0.1.0).
+Use Cosign 3 to check the index against
 the expected GitHub Actions identity.
 
 ```sh

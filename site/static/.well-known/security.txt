@@ -1,0 +1,4 @@
+Contact: mailto:security@sidebar.run
+Expires: 2027-12-01T00:00:00Z
+Preferred-Languages: en
+Canonical: https://sidebar.run/.well-known/security.txt

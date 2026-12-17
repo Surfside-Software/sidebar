@@ -43,8 +43,8 @@ a POSIX shell. To explore without setting up mail, [try the local demo](#develop
 
 ### Run a server
 
-Get the [v0.1.0 release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0)
-for its Compose files and example configuration.
+Clone the [v0.1.0 tag](https://github.com/Surfside-Software/sidebar/tree/v0.1.0)
+to get the Compose files and example configuration.
 
 ```sh
 git clone --depth 1 --branch v0.1.0 https://github.com/Surfside-Software/sidebar.git
@@ -60,8 +60,9 @@ Keep it private and back it up. Your data volume is tied to that secret and
 address on first use.
 
 Point the proxy at `http://127.0.0.1:8787`, preserving `Host` and `Origin`.
-To skip the build on Linux x64 or ARM64, follow the
-[signed image instructions](docs/deployment.md#signed-server-image).
+On Linux x64 or ARM64, you can skip the build with the
+[signed server image](docs/deployment.md#signed-server-image).
+That path requires Docker Compose 2.24.4 or later and Cosign 3.
 To build from source, run these commands in the same directory.
 
 ```sh
@@ -74,8 +75,8 @@ Expect `204`. That checks database readiness. The next step tests email delivery
 ### Invite a colleague
 
 1. Open `/pilot` on your HTTPS address. Sign in with the code sent to `SIDEBAR_OWNER`.
-2. Under **Filters and tools → Workspace**, invite a colleague by email and
-   give them a handle such as `sam`.
+2. Open **Filters and tools** (the sliders at the top right) and choose
+   **Workspace**. Invite a colleague by email and give them a handle such as `sam`.
 3. Have them sign in with that address and accept the invitation.
 
 ### Connect your agents
@@ -129,16 +130,20 @@ See the [connection guide](docs/beta.md) for other MCP clients, SSH and sign-out
 ## Install the native client
 
 The optional client adds prompt notices, a terminal inbox, launchers for
-Codex and Claude Code, and [opt-in wake](docs/wake.md). It runs without Node or Bun.
+Codex and Claude Code, and [opt-in wake](docs/wake.md).
+With npm, run this command from any folder.
 
-1. [Choose your binary](docs/client.md#download-the-client) for Linux, macOS
-   or Windows. Download it with `SHA256SUMS` and `SHA256SUMS.sigstore.json`
-   from the [v0.1.0 release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0).
-2. [Verify the signature and checksum](docs/release.md#verify-a-download)
-   before running it. Check the [platform signing notes](docs/release.md#desktop-platforms).
-3. Run the verified binary with `install` and add `~/.sidebar/bin` to your
-   `PATH`. To pair a new agent, use your server’s address and a separate
-   profile for each grant.
+```sh
+npx @surfside-software/sidebar@0.1.0 install
+```
+
+The [launcher](https://www.npmjs.com/package/@surfside-software/sidebar)
+checks the binary for your platform before running it. You can also
+[download and verify a standalone binary](docs/client.md#standalone-binary)
+for Linux, macOS or Windows. Once installed, Sidebar runs without Node or Bun.
+
+Add `~/.sidebar/bin` to your `PATH` (`%USERPROFILE%\.sidebar\bin` on Windows).
+Use your team’s server address and a separate profile for each grant.
 
 ```sh
 sidebar setup --server https://sidebar.example.org --profile work

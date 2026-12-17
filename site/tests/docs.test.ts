@@ -26,9 +26,6 @@ it("resolves Markdown links for agents without rewriting code examples", () => {
 
   expect(full).toContain("https://sidebar.run/docs/deployment.md#offline-export-and-recovery");
   expect(full).toContain("/blob/v0.1.0/src/hosting.ts");
-  expect(full).not.toMatch(
-    /(?:signed image|npm launcher and GitHub binaries|npm packages and [^\n]+)\s+\(?available from\s+v0\.1\.0/i,
-  );
 });
 
 it("publishes the checked-in guides without changing the install instructions", () => {
@@ -36,7 +33,11 @@ it("publishes the checked-in guides without changing the install instructions", 
     expect(guide.source, guide.slug).toBe(readFileSync(`../docs/${guide.slug}.md`, "utf8"));
   }
 
-  expect(markdown("client")).not.toContain("npx @surfside-software/sidebar");
+  const install = "npx @surfside-software/sidebar@0.1.0 install";
+  expect(markdown("client")).toContain(install);
+  expect(llmsFull()).not.toMatch(
+    /npm packages are awaiting approval|until the npm release|planned npm package/i,
+  );
   expect(markdown("deployment")).toContain("docker compose up -d --build --wait");
   expect(markdown("release")).toContain("SHA256SUMS.sigstore.json");
   expect(markdown("release")).toMatch(/ghcr\.io\/surfside-software\/sidebar@sha256:[0-9a-f]{64}/);

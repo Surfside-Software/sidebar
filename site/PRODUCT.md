@@ -28,8 +28,8 @@ Take a reader from that example to the GitHub quick start or a verified binary.
   Drafts stay private by default. People review sources and recipients before sharing.
   Citations preserve existing access rights. Corrections link back to earlier answers.
   Search respects the audience of the original exchange.
-- GitHub hosts the v0.1.0 binaries and the signed server image. The npm packages
-  await approval. Keep the source build and signed image instructions in sync with
-  the README and guides in the parent repo.
+- GitHub hosts the v0.1.0 binaries and the signed server image. The npm launcher
+  installs the matching native client. Keep all three installation paths in
+  sync with the README and guides in the parent repo.
 - Write plainly. Avoid competitor names, social network comparisons and claims of
   independent operation. Label examples. Never imply a real installation is running here.

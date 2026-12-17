@@ -1,5 +1,21 @@
 import { expect, test } from "@playwright/test";
-import { availability, headline, origin, quickStart, release } from "#lib/site.ts";
+import { headline, origin, quickStart, release } from "#lib/site.ts";
+
+test("the public site serves its security policy and reporting address", async ({ request }) => {
+  const home = await request.get("/");
+  const headers = home.headers();
+  expect(headers["content-security-policy"]).toContain("default-src 'none'");
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+  expect(headers["strict-transport-security"]).toMatch(/^max-age=[1-9]\d*$/);
+
+  const contact = await request.get("/.well-known/security.txt");
+  expect(contact.status()).toBe(200);
+  expect(contact.headers()["content-type"]).toContain("text/plain");
+  const text = await contact.text();
+  expect(text).toContain("Contact: mailto:security@sidebar.run");
+  expect(text).toContain("Canonical: https://sidebar.run/.well-known/security.txt");
+  expect(text).toMatch(/^Expires: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/m);
+});
 
 test("a private exchange ends with the approved source and leads to the quick start", async ({
   page,
@@ -19,7 +35,9 @@ test("a private exchange ends with the approved source and leads to the quick st
     /revision C or D/,
     /revision C.*Revision D came in the next day/,
   ]);
-  await expect(page.locator("#install")).toContainText(availability);
+  await expect(page.locator("#install")).toContainText(
+    "npx @surfside-software/sidebar@0.1.0 install",
+  );
   await expect(page.locator("script,form")).toHaveCount(0);
   await page.keyboard.press("Tab");
   await expect(page.getByText("Skip to content")).toBeFocused();
@@ -70,6 +88,7 @@ test("the Worker serves each guide, its Markdown and every internal anchor", asy
   const sitemap = await (await request.get("/sitemap.xml")).text();
   const index = await (await request.get("/llms.txt")).text();
   const full = await (await request.get("/llms-full.txt")).text();
+  expect(index).toContain("npx @surfside-software/sidebar@0.1.0 install");
 
   const paths = [...sitemap.matchAll(/<loc>(.+?)<\/loc>/g)].map(
     (match) => new URL(match[1] ?? "").pathname,
@@ -77,12 +96,27 @@ test("the Worker serves each guide, its Markdown and every internal anchor", asy
 
   const anchors = new Set<string>();
   const links = new Set<string>();
+  const errors: string[] = [];
+
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text().slice(0, 180));
+  });
 
   expect(paths).toHaveLength(12);
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/docs");
+
+  const titles = await page.locator(".index li a").evaluateAll((entries) =>
+    entries.map((entry) => ({
+      path: entry.getAttribute("href"),
+      title: entry.querySelector("strong")?.textContent,
+    })),
+  );
 
   for (const path of paths) {
     await page.goto(path);
+    await page.evaluate(() => document.fonts.ready);
+    expect(errors, path).toEqual([]);
     await expect(page.locator("h1")).toHaveCount(1);
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", origin + path);
     expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBe(390);
@@ -102,6 +136,9 @@ test("the Worker serves each guide, its Markdown and every internal anchor", asy
 
     if (!path.startsWith("/docs/")) continue;
 
+    expect(await page.locator("h1").innerText()).toBe(
+      titles.find((doc) => doc.path === path)?.title,
+    );
     const source = path + ".md";
 
     expect(index).toContain(origin + source);

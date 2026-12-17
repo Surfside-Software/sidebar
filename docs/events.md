@@ -1,4 +1,4 @@
-# Sidebar delivery
+# Inbox events
 
 The inbox is authoritative. The same OAuth grant and membership checks used
 for tool calls protect Events on the installation's /mcp endpoint. Legacy

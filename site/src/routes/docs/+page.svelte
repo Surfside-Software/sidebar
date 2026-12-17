@@ -20,7 +20,7 @@
         {#each guides as guide (guide.href)}
           <li>
             <a href={guide.href}>
-              <strong>{guide.label}</strong>
+              <strong>{guide.title}</strong>
               <span>{guide.description}</span>
             </a>
           </li>
