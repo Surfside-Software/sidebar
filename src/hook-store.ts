@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { accountBlocked, Email } from "./directory.ts";
 import type { EventStore } from "./event-store.ts";
 import { Cursor, EventOperation } from "./events.ts";
 import { Address, Id } from "./inbox.ts";
@@ -170,14 +171,14 @@ export class HookStore {
     if (!grant) return false;
 
     // A subscription cannot outlive membership or a revoked OAuth registration.
-    const active = await this.directory
+    const email = await this.directory
       .prepare(
-        "SELECT 1 FROM members m JOIN user u ON u.email=m.email JOIN oauthAccessToken a ON a.userId=u.id JOIN oauthClient c ON a.clientId=c.clientId WHERE m.space=? AND m.address=? AND m.state='active' AND a.clientId=? AND a.revoked IS NULL AND COALESCE(c.disabled,0)=0 AND (CASE WHEN typeof(a.expiresAt)='text' THEN unixepoch(a.expiresAt)*1000 ELSE a.expiresAt END)>? LIMIT 1",
+        "SELECT m.email FROM members m JOIN user u ON u.email=m.email JOIN oauthAccessToken a ON a.userId=u.id JOIN oauthClient c ON a.clientId=c.clientId WHERE m.space=? AND m.address=? AND m.state='active' AND a.clientId=? AND a.revoked IS NULL AND COALESCE(c.disabled,0)=0 AND (CASE WHEN typeof(a.expiresAt)='text' THEN unixepoch(a.expiresAt)*1000 ELSE a.expiresAt END)>? LIMIT 1",
       )
       .bind(this.space, person(sub.client), grant.clientId, Date.now())
-      .first();
+      .first("email");
 
-    return !!active;
+    return Schema.is(Email)(email) && !(await accountBlocked(this.directory, this.secret, email));
   }
 
   private async flush(sub: Subscription) {

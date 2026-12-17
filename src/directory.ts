@@ -1,5 +1,6 @@
 import { DateTime, Schema } from "effect";
 import { Name, Person, channels } from "./inbox.ts";
+import { recipientKey } from "./mail-preferences.ts";
 
 export const Email = Schema.String.check(
   Schema.isMaxLength(254),
@@ -88,6 +89,14 @@ export const limits = {
   storage: 64 * 1024 * 1024,
 };
 
+/** Recheck the installation-wide block on each sign-in, session and webhook delivery. */
+export async function accountBlocked(db: D1Database, secret: string, email: string) {
+  return !!(await db
+    .prepare("SELECT 1 FROM blocked_accounts WHERE recipient=?")
+    .bind(recipientKey(secret, email))
+    .first());
+}
+
 /** Membership rows are the authority. Emails, auth subjects and client registration IDs never enter a conversation. */
 export class Directory {
   private readonly db: D1Database;
@@ -161,14 +170,25 @@ export class Directory {
     return change?.meta.changes === 1;
   }
 
-  async resolve(grant: { subject: string; email: string; clientId: string }, legacy: boolean) {
+  async resolve(
+    grant: { subject: string; email: string; clientId: string },
+    legacy: boolean,
+    secret: string,
+  ) {
     const row = await this.db
       .prepare(
         `SELECT ${fields} FROM members
        WHERE email=? AND state='active' AND space=COALESCE(
-         (SELECT space FROM agent_spaces WHERE subject=? AND client=?),?)`,
+         (SELECT space FROM agent_spaces WHERE subject=? AND client=?),?)
+       AND NOT EXISTS (SELECT 1 FROM blocked_accounts WHERE recipient=?)`,
       )
-      .bind(grant.email, grant.subject, grant.clientId, legacy ? "pilot" : null)
+      .bind(
+        grant.email,
+        grant.subject,
+        grant.clientId,
+        legacy ? "pilot" : null,
+        recipientKey(secret, grant.email),
+      )
       .first();
 
     return row ? parseMember(row) : undefined;
@@ -222,7 +242,7 @@ export class Directory {
         .bind(now),
     ]);
 
-    // The first roster request in 24 hours claims cleanup and purges history atomically.
+    // The first roster request in 24 hours renews the marker before expired counters are purged.
     if (!cleanup?.results.length)
       await this.db.batch([
         this.db
@@ -233,6 +253,7 @@ export class Directory {
           .prepare(`DELETE FROM membership_history WHERE changes()=1 AND at<?
             AND event NOT IN ('workspace deleted','handle retired')`)
           .bind(auditCutoff(now)),
+        this.db.prepare("DELETE FROM quotas WHERE until<=?").bind(now),
       ]);
 
     return {

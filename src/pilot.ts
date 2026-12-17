@@ -24,6 +24,7 @@ import {
   page,
 } from "./account-pages.ts";
 import {
+  accountBlocked,
   DeletionPlan,
   Directory,
   Email,
@@ -188,7 +189,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
             '/.well-known/oauth-protected-resource/mcp", scope="sidebar offline_access"',
         },
       });
-    const membership = await db.resolve(grant, local);
+    const membership = await db.resolve(grant, local, secret);
 
     if (!membership) return bad(403);
     const member = await access(membership);
@@ -254,7 +255,7 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
             .catch(() => null);
 
           if (!verified || verified.clientId !== grant.clientId) return bad(403);
-          const current = await db.resolve(verified, local);
+          const current = await db.resolve(verified, local, secret);
 
           if (
             !current ||
@@ -364,6 +365,9 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
         return signIn("Complete the verification and try again.");
     }
 
+    if (await accountBlocked(env.IDENTITY, secret, email))
+      return codePage(local, email, otp === null ? "" : "Invalid or expired code. Try again.");
+
     if (email === config.owner) await db.initialize(config.owner, config.handle);
     const known = (await db.available(email)).length > 0;
 
@@ -417,6 +421,8 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
     return pathname === "/pilot/workspace" ? bad(401) : redirect("/connect" + search);
 
   const email = session.user.email;
+
+  if (await accountBlocked(env.IDENTITY, secret, email)) return bad(403);
   const entries = await db.available(email);
   const memberships = entries.filter((item) => item.state === "active");
   const invitations = entries.filter((item) => item.state === "invited");

@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { Schema } from "effect";
 import { Response as LocalResponse } from "miniflare";
+import { createHash, randomBytes } from "node:crypto";
+import { recipientKey } from "../../src/mail-preferences.ts";
 import { startRuntime } from "../../scripts/runtime.ts";
 
 const registration = "/api/auth/oauth2/register";
@@ -23,6 +25,8 @@ test("only registered destinations receive consent and abandoned registrations e
   request,
 }) => {
   const letters = new Map<string, string>();
+  const secret = crypto.randomUUID() + crypto.randomUUID();
+  const verifier = randomBytes(32).toString("base64url");
 
   const { local, identity } = await startRuntime({
     stage: "development",
@@ -30,7 +34,7 @@ test("only registered destinations receive consent and abandoned registrations e
     owner: "avery@sidebar.test",
     handle: "avery",
     keys: "{}",
-    secret: crypto.randomUUID() + crypto.randomUUID(),
+    secret,
     oauthRedirectHosts: "other.example.org, APP.example.org",
     mailbox: {
       type: "fetcher",
@@ -64,7 +68,7 @@ test("only registered destinations receive consent and abandoned registrations e
         client_id: id,
         redirect_uri: uri,
         response_type: "code",
-        code_challenge: "a".repeat(43),
+        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
         code_challenge_method: "S256",
         scope: "sidebar offline_access",
         resource: origin + "/mcp",
@@ -136,6 +140,44 @@ test("only registered destinations receive consent and abandoned registrations e
       ]),
     );
     expect(rows.results).toHaveLength(2);
+
+    await test.step("blocking an account denies its browser and agent on their next request", async () => {
+      const code = new URL(granted.headers().location ?? "").searchParams.get("code");
+
+      if (!code) throw new Error("Missing authorization code");
+
+      const token = await request.post(origin + "/api/auth/oauth2/token", {
+        form: {
+          grant_type: "authorization_code",
+          client_id,
+          redirect_uri: callback,
+          code_verifier: verifier,
+          code,
+          resource: origin + "/mcp",
+        },
+      });
+
+      expect(token.status()).toBe(200);
+
+      const { access_token } = Schema.decodeUnknownSync(
+        Schema.Struct({ access_token: Schema.String }),
+      )(await token.json());
+
+      const agent = () =>
+        request.get(origin + "/api/v1/view", {
+          headers: { authorization: "Bearer " + access_token },
+        });
+
+      const browser = () => page.request.get(origin + "/pilot/workspace");
+      expect((await browser()).status()).toBe(200);
+      expect((await agent()).status()).toBe(200);
+      await identity
+        .prepare("INSERT INTO blocked_accounts VALUES (?, 'spam', ?)")
+        .bind(recipientKey(secret, "avery@sidebar.test"), Date.now())
+        .run();
+      expect((await browser()).status()).toBe(403);
+      expect((await agent()).status()).toBe(403);
+    });
   } finally {
     await local.dispose();
   }

@@ -1,5 +1,6 @@
 import { expect, test as base } from "@playwright/test";
 import { Response as LocalResponse } from "miniflare";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -12,13 +13,15 @@ const guest = "guest@example.invalid";
 const ip = "192.0.2.1";
 
 async function production(outbox: string) {
+  const secret = crypto.randomUUID() + crypto.randomUUID();
+
   const { local, identity } = await startRuntime({
     stage: "production",
     origin: appOrigin,
     owner,
     handle: "avery",
     from: "login@" + hosted.production.sender,
-    secret: crypto.randomUUID() + crypto.randomUUID(),
+    secret,
     outbox,
     turnstileSiteKey: "public-key",
     turnstileSecret: "private-key",
@@ -103,7 +106,18 @@ async function production(outbox: string) {
       .join("; ");
   };
 
-  return { local, identity, get, post, requestCode, letters, delivery, getCode, signIn };
+  const operator = async (...args: string[]) => {
+    const sql = execFileSync(process.execPath, ["scripts/block-account.ts", ...args], {
+      env: { SIDEBAR_SECRET: secret },
+      encoding: "utf8",
+    });
+
+    expect(sql).not.toContain("@");
+    expect(sql).not.toContain(secret);
+    await identity.exec(sql);
+  };
+
+  return { local, identity, get, post, requestCode, letters, delivery, getCode, signIn, operator };
 }
 
 const test = base.extend<{ site: Awaited<ReturnType<typeof production>> }>({
@@ -142,6 +156,42 @@ test("only a successful Siteverify response permits a code, and OTP entry needs 
   expect(await site.letters()).toHaveLength(0);
   expect(await site.identity.prepare("SELECT 1 FROM verification").first()).toBeNull();
   await site.signIn(owner);
+});
+
+test("a block silently stops sign-in until the operator lifts it", async ({ site }) => {
+  await site.operator("block", guest.toUpperCase(), "spam");
+  const blocked = await site.requestCode(guest);
+  expect(blocked).toContain("Check your email");
+  expect(await site.letters()).toHaveLength(0);
+  expect(await site.identity.prepare("SELECT 1 FROM verification").first()).toBeNull();
+
+  await site.operator("unblock", guest);
+  const cookie = await site.signIn(guest);
+  expect((await site.get("/pilot", cookie)).status).toBe(200);
+  const otp = await site.getCode(guest);
+  await site.operator("block", guest, "spam");
+  expect((await site.post("/connect", { email: guest, otp })).status).toBe(200);
+  expect((await site.post("/pilot", { create: "team", handle: "guest" }, cookie)).status).toBe(403);
+});
+
+test("a block stops a signed-in invitee from accepting an outstanding invitation", async ({
+  site,
+}) => {
+  const cookie = await site.signIn(owner);
+  await site.delivery(async () => {
+    expect(
+      (await site.post("/pilot/settings", { email: guest, handle: "guest" }, cookie)).status,
+    ).toBe(303);
+  });
+  const recipient = await site.signIn(guest);
+  const pending = await (await site.get("/pilot", recipient)).text();
+  const issued = pending.match(/name="issued" value="(\d+)"/)?.[1];
+
+  if (!issued) throw new Error("Missing invitation");
+  await site.operator("block", guest, "spam");
+  const form = { invitation: "pilot", issued, reply: "accept" };
+  expect((await site.post("/pilot", form, recipient)).status).toBe(403);
+  expect((await site.get("/pilot/workspace", cookie)).status).toBe(200);
 });
 
 test("one IP can request ten codes per hour and each address can receive five", async ({
