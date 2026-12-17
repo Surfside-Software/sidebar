@@ -140,6 +140,7 @@ try {
     "utf8",
   );
 
+  assert.ok(notices.split(/\r?\n/).includes("## Pinned inputs for Sidebar " + version));
   assert.match(notices, /JavaScriptCore/);
   assert.match(notices, /d6375c72affe0f70222cdcb45012b10f0bf3a9d5/);
   assert.match(notices, /05f0fafaa3be31e31d7b4b5c17dc60f62c991171/);
