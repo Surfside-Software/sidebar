@@ -63,8 +63,8 @@ for (const stage of ["staging", "production"] as const)
       expect(await shell.text()).toContain("Sidebar · Delivery inspector");
 
       const entry = await (await local.dispatchFetch(origin + "/connect")).text();
-      expect(entry).toContain('href="https://sidebar.run/terms"');
-      expect(entry).toContain('href="https://sidebar.run/privacy"');
+      // Self-hosted installations have their own policies, so sign-in links to none of Surfside's.
+      expect(entry).not.toContain("https://sidebar.run/");
 
       for (const site of stage === "production" ? [origin, apex] : [origin]) {
         for (const path of ["/terms", "/privacy", "/acceptable-use"]) {
