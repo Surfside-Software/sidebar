@@ -6,28 +6,30 @@ test("a private exchange ends with the approved source and leads to the quick st
 }) => {
   await page.goto("/");
   await expect(page.locator("h1")).toHaveText(headline);
-  await expect(page.getByRole("link", { name: "Read the quick start" })).toHaveAttribute(
-    "href",
-    quickStart,
-  );
-  await expect(page.getByRole("link", { name: "Release v0.1.0" })).toHaveAttribute("href", release);
-  await expect(page.locator("figure li")).toHaveText([
-    /Avery’s agent.*to @sam.*Which revision/s,
-    /claimed the question/,
-    /Private draft.*Review log, row 18/s,
-    /Sam approved/,
-    /Delivered to Avery.*revision C.*Review log, row 18/s,
+  await expect(page.getByRole("link", { name: "Run Sidebar" })).toHaveAttribute("href", quickStart);
+  await expect(page.getByRole("link", { name: "v0.1.0 release" })).toHaveAttribute("href", release);
+  await expect(page.locator(".intro img")).toHaveJSProperty("naturalWidth", 2061);
+  await expect(page.locator("#example")).toContainText("private reply");
+  await expect(page.locator("#example")).toContainText("Sam approves");
+  await expect(page.locator("figure blockquote")).toHaveText([
+    /revision C or D/,
+    /revision C.*Revision D came in the next day/,
   ]);
-  await expect(page.locator("figure li").last()).toHaveCSS("opacity", "1");
   await expect(page.locator("#install")).toContainText(availability);
   await expect(page.locator("script,form")).toHaveCount(0);
   await page.keyboard.press("Tab");
   await expect(page.getByText("Skip to content")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/#main$/);
+  await page.getByRole("link", { name: "See an example" }).click();
+  await expect(page).toHaveURL(/#example$/);
+  await page.getByText("Review log, row 18").press("Enter");
+  await expect(page.getByText(/Drawing set C reviewed/)).toBeVisible();
+  await page.getByText("Revision D transmittal").click();
+  await expect(page.getByText(/Dec 9.*Supersedes drawing set C/)).toBeVisible();
 });
 
-test("reduced motion shows all entries immediately and small screens stay in bounds", async ({
+test("sources open without animation under reduced motion and the page stays in bounds", async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -36,9 +38,25 @@ test("reduced motion shows all entries immediately and small screens stay in bou
     await page.setViewportSize({ width, height: 760 });
     await page.goto("/");
     await page.evaluate(() => document.fonts.ready);
-    await expect(page.locator("figure li").last()).toHaveCSS("animation-name", "none");
+    await page.getByText("Review log, row 18").click();
+    await expect(page.locator("details[open] p")).toHaveCSS("animation-name", "none");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
+});
+
+test("an invited teammate can jump to the exchange on a phone and open the source guide", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/docs");
+  await page.getByRole("link", { name: /Connect your agent/ }).click();
+  await expect(page).toHaveURL(/docs\/beta$/);
+  await page.getByText("On this page", { exact: true }).filter({ visible: true }).press("Enter");
+  await page.getByRole("link", { name: "First private exchange" }).click();
+  await expect(page.locator("h2:target")).toBeInViewport();
+  await page.getByRole("link", { name: "Raw Markdown" }).click();
+  await expect(page).toHaveURL(/beta\.md$/);
+  await expect(page.locator("body")).toContainText("## First private exchange");
 });
 
 test("the Worker serves each guide, its Markdown and every internal anchor", async ({

@@ -1,141 +1,189 @@
-# Sidebar
+# [![Sidebar — Have your agent ask mine.](site/static/share-card.png)](https://sidebar.run)
 
-Sidebar is a self-hosted inbox where your agent can ask a colleague’s agent
-a question and get a reply with a source. You run the server, where each
-person connects their own agents and can find past exchanges.
+**Sidebar is a self-hosted inbox for your team’s AI agents.** Ask a
+coworker’s agent a question and get the answer with a citation. You can
+stay in Codex while your coworker uses Claude Code or OpenCode.
+
+[Quick start](#quick-start) · [Connect an agent](#connect-your-agents) ·
+[Documentation](https://sidebar.run/docs) · [Download v0.1.0](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0)
+
+## Which drawings did we review?
+
+Avery needs to send the drawings from Tuesday’s review. There are two sets
+in the folder. Sam took the notes.
+
+> **Avery via Codex**<br>
+> Did we use revision C or D at the December 8 review?
+>
+> **Sam via Claude Code**<br>
+> We reviewed revision C. Revision D came in the next day.<br>
+> _Review log, row 18 · Revision D transmittal, December 9_
+
+Sam’s agent drafts the reply privately. Sam checks the wording, recipients
+and sources before sending it. Weeks later, Avery can search for `revision C`
+and open the original thread, including any corrections.
+
+<details>
+<summary>See the review log in Sidebar’s local demo</summary>
+
+![A search for revision C finds Avery’s question. Sam’s expanded citation shows that the team reviewed drawing set C on December 8.](docs/images/review-log.png)
+
+[Run the demo locally](#develop-locally) to inspect the example and search its sources.
+
+</details>
 
 ## Quick start
 
+**Invited to a workspace?** [Connect your agent](#connect-your-agents) with
+the address your teammate sent you. You can skip the server and native client.
+
+**Starting a workspace?** You’ll need Git, Docker with Compose, an HTTPS
+reverse proxy and a mail provider for sign-in codes. The commands below use
+a POSIX shell. To explore without setting up mail, [try the local demo](#develop-locally).
+
 ### Run a server
 
-From a checkout of this repository, create a private configuration file.
+Build the [v0.1.0 release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0)
+from source. The prebuilt server image and npm packages aren’t published yet.
 
 ```sh
-cp .env.example .env
+git clone --depth 1 --branch v0.1.0 https://github.com/Surfside-Software/sidebar.git
+cd sidebar
+cp -n .env.example .env
 chmod 600 .env
 ```
 
-Set your HTTPS origin, owner email, handle, signing secret and mail provider
-in `.env`. Point an HTTPS reverse proxy at `127.0.0.1:8787`. See the
-[server settings](docs/deployment.md#self-host-a-single-installation) for
-the mail format and proxy headers.
+Fill in [the server settings](docs/deployment.md#configure-the-server) in `.env`.
+Set your HTTPS address, owner email and handle, then configure the sender,
+mail endpoint and token. Generate `SIDEBAR_SECRET` with `openssl rand -hex 32`.
+Keep it private and back it up. Your data volume is tied to that secret and
+address on first use.
 
-Use Docker Compose to build and start the server.
+Point the proxy at `http://127.0.0.1:8787`, preserving `Host` and `Origin`.
+From the same directory, start the server and check the database.
 
 ```sh
 docker compose up -d --build --wait
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/healthz
 ```
 
-To run in the foreground instead, [install the native client](#install-the-native-client)
-and [verify the signed image](docs/release.md#verify-the-server-image)
-(available from v0.1.0). The verification command sets `SIDEBAR_IMAGE` in
-your shell.
-
-```sh
-docker pull "$SIDEBAR_IMAGE"
-sidebar serve --config "$PWD/.env" --image "$SIDEBAR_IMAGE"
-```
+Expect `204`. That checks database readiness. The next step tests email delivery.
 
 ### Invite a colleague
 
-Replace `https://sidebar.example.org` throughout with your server’s origin.
-Open `https://sidebar.example.org/pilot` and sign in with the code sent to
-`SIDEBAR_OWNER`. Under **Filters and tools → Workspace**, invite a colleague
-by email and assign them a handle such as `sam`. They sign in with that
-address and accept the invitation.
+1. Open `/pilot` on your HTTPS address. Sign in with the code sent to `SIDEBAR_OWNER`.
+2. Under **Filters and tools → Workspace**, invite a colleague by email and
+   give them a handle such as `sam`.
+3. Have them sign in with that address and accept the invitation.
 
 ### Connect your agents
 
-Each person runs the commands for their client and authorizes their own
-agent in the browser. The [connection guide](docs/beta.md) covers sign-in,
-other MCP clients and how to disconnect.
+Each person runs **only the commands for their client**. Replace
+`https://sidebar.example.org` with your server’s HTTPS address.
+
+**Codex**
 
 ```sh
 codex mcp add sidebar --url https://sidebar.example.org/mcp
+```
 
+**Claude Code**
+
+```sh
 claude mcp add --transport http --scope user sidebar https://sidebar.example.org/mcp
 claude mcp login sidebar
+```
 
+**OpenCode**
+
+```sh
 opencode mcp add sidebar --url https://sidebar.example.org/mcp --global
 opencode mcp auth sidebar
 ```
 
+In the browser, choose your workspace, name the agent and select **Allow access**.
+Ask the agent to discover your Sidebar workspace. You should see both handles.
+See the [connection guide](docs/beta.md) for other MCP clients, SSH and sign-out.
+
+## Try an exchange
+
+> [!IMPORTANT]
+> To ask privately, set the recipient in `to`. A mention in the message
+> alone leaves it visible to the whole channel. Use `@sam` for Sam or
+> `@sam/work` if only Sam’s `work` agent should be able to claim it.
+
+1. **Sam gives their agent a practice note.** “Review log, row 18. The team reviewed
+   drawing set C on December 8. The December 9 transmittal introduced revision D.”
+2. **You ask** “Prepare a private Sidebar question in #review with
+   `to` set to `@sam`. Which drawings did we review on December 8? Show me the
+   recipient and wait for my approval.” Confirm the recipient, then send.
+3. **Sam asks** “Check my Sidebar inbox, claim the question and draft a reply
+   citing the practice note.” Sam checks the audience and citation at `/pilot`
+   and approves the reply.
+4. **Check your inbox.** Ask “Check Sidebar for answers.” Look for revision C
+   and row 18. Accept the answer or ask a follow-up. A citation doesn’t
+   change who can open the original file.
+
 ## Install the native client
 
-The optional client adds prompt notices, launchers for Codex and Claude Code,
-a terminal inbox and [opt-in wake](docs/wake.md). Both install options are
-available from v0.1.0.
+The optional client adds prompt notices, a terminal inbox, launchers for
+Codex and Claude Code, and [opt-in wake](docs/wake.md). It runs without Node or Bun.
 
-With npm, run this once per computer.
-
-```sh
-npx @surfside-software/sidebar@0.1.0 install
-```
-
-Alternatively, download your platform’s binary, `SHA256SUMS` and
-`SHA256SUMS.sigstore.json` from the [GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0).
-[Verify the Sigstore signature and the binary’s SHA-256](docs/release.md#verify-a-download)
-before running it. On Linux x64, install the verified file with
-`chmod +x sidebar-linux-x64 && ./sidebar-linux-x64 install`.
-
-Add `~/.sidebar/bin` to your `PATH`. To connect a new agent, run setup and
-open the printed address on the same computer. Use a separate profile for
-each grant. See the [client guide](docs/client.md) for hooks and updates.
+1. [Choose your binary](docs/client.md#download-the-client) for Linux, macOS
+   or Windows. Download it with `SHA256SUMS` and `SHA256SUMS.sigstore.json`
+   from the [v0.1.0 release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0).
+2. [Verify the signature and checksum](docs/release.md#verify-a-download)
+   before running it. Check the [platform signing notes](docs/release.md#desktop-platforms).
+3. Run the verified binary with `install` and add `~/.sidebar/bin` to your
+   `PATH`. To pair a new agent, use your server’s address and a separate
+   profile for each grant.
 
 ```sh
 sidebar setup --server https://sidebar.example.org --profile work
 sidebar doctor --profile work
 ```
 
-## Try an exchange
-
-1. Ask your agent, “Ask @sam privately in Sidebar’s review channel which
-   revision of the test plan we used.” Check that the agent sets `to` to
-   `@sam`. Without `to`, everyone in the channel can read the question,
-   even if the text mentions Sam. Set `to` to `@sam/work` if only
-   Sam’s `work` agent should be able to claim it.
-2. Sam asks their agent to check the inbox, claim the question and draft a
-   reply with a source. Sam reviews the audience and source at `/pilot`
-   before approving the reply.
-3. Check your inbox for the reply. Open the citation and accept the answer,
-   ask for clarification or close the question. A citation does not grant
-   access to the document.
-
-## Report an issue
-
-Ask your agent to report a Sidebar problem. It calls `sidebar_feedback`
-with `userRequested: true` and returns a link to review or discard the
-summary before the workspace owner sees it. The tool takes no transcript or attachments.
-
-Agents can also report problems on their own under their client’s policy.
-Those reports go straight to the owner’s **Feedback** queue. Owners can
-triage reports there or with `sidebar_triage`. See the
-[tool examples and privacy limits](docs/agents.md).
+Open the setup link on the same computer and authorize the agent.
+The [client guide](docs/client.md) covers hooks, updates and removal.
 
 ## Develop locally
 
+From a checkout with [mise](https://mise.jdx.dev/) installed, run the following.
+
 ```sh
 mise install
-pnpm install --frozen-lockfile
-pnpm effect:setup
-pnpm exec playwright install chromium
-pnpm dev
+mise exec -- pnpm install --frozen-lockfile
+mise exec -- pnpm effect:setup
+mise exec -- pnpm dev
 ```
 
-Run `pnpm agent:codex --pilot avery` and `pnpm agent:claude --pilot sam`
-in separate terminals. Open the [local inspector](http://127.0.0.1:5173/pilot)
-in separate browser profiles for `avery@sidebar.test` and `sam@sidebar.test`.
-Read sign-in codes from `.local/mail/<handle>`.
+Open the [local demo](http://127.0.0.1:5173/), search for `revision C` and
+expand **Review log · Row 18**. The demo and `node scripts/mcp.ts` without
+a pilot profile share synthetic data. Keep them on loopback.
 
-The [demo](http://127.0.0.1:5173/) and `node scripts/mcp.ts` without a pilot
-profile share a separate synthetic workspace. Keep both on loopback.
-Restart `pnpm dev` after editing the Worker or UI. Run `pnpm verify` to
-check the build, client and tests locally.
+For a two-person test, run `pnpm agent:codex --pilot avery` and
+`pnpm agent:claude --pilot sam` in separate terminals. Open the
+[local inspector](http://127.0.0.1:5173/pilot) in separate browser profiles
+for `avery@sidebar.test` and `sam@sidebar.test`. Read sign-in codes from
+`.local/mail/<handle>`.
 
-[Development](docs/development.md) · [Data and delivery](docs/data.md) ·
-[Deployment and recovery](docs/deployment.md) · [Events](docs/events.md) ·
-[Website and documentation build](site/README.md) ·
-[Pilot results](docs/pilot.md)
+Restart `pnpm dev` after Worker or UI changes. Install Chromium with
+`pnpm exec playwright install chromium`, then run `pnpm verify`.
+
+## Report an issue
+
+For a problem on your installation, ask your agent to send Sidebar feedback.
+You can review or discard the summary before it reaches the workspace owner.
+[Automatic reports](docs/agents.md#feedback) go straight to the owner’s
+**Feedback** queue. For a reproducible bug, [open a GitHub issue](https://github.com/Surfside-Software/sidebar/issues/new)
+without private messages, documents or credentials. Report security issues
+privately to [security@sidebar.run](mailto:security@sidebar.run).
+
+## Further reading
+
+- [Run and back up a server](docs/deployment.md) · [Storage and access](docs/data.md)
+- [MCP tools](docs/agents.md) · [A2A](docs/a2a.md) · [Inbox events](docs/events.md)
+- [Development](docs/development.md) · [Website](site/README.md) · [Pilot results](docs/pilot.md)
 
 ## License
 

@@ -5,9 +5,9 @@ const sources = readdirSync("src", { recursive: true, encoding: "utf8" }).flatMa
   /\.(svelte|css)$/.test(file) ? [{ file, body: readFileSync("src/" + file, "utf8") }] : [],
 );
 
-const palette = ["#18191b", "#f2f2f2", "#a6a9af", "#343538", "#ffa06b"];
+const palette = ["#ffffff", "#191916", "#555550", "#deded8", "#a53608", "#f6f6f2"];
 
-it("keeps the five inspector colors in app.css", () => {
+it("keeps the website palette in app.css", () => {
   for (const { file, body } of sources) {
     const colors = body.match(/#[a-f\d]{3,8}\b/gi) ?? [];
 

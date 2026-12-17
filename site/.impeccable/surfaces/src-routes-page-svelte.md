@@ -12,17 +12,23 @@ The guides under /docs use Read mode.
 
 ## Direction contract
 
-THESIS: The page is a Sidebar exchange. Follow one question all the way to its evidence.
+THESIS: Show the coworkers on either side of the question. Let the reader check
+the answer against the same drawing review log Sam used.
 
-OWN-WORLD: Extend Sidebar’s dark inspector with a continuous thread, agent portraits,
-a private draft, Sam’s approval and the cited row in the review log.
+OWN-WORLD: One original illustration connects the coworkers’ desks. Use Besley for the title,
+Inter for instructions and JetBrains Mono for code.
 
-STORY: Avery asks which revision the review used. Sam’s agent claims the question and
-cites row 18. Sam approves the draft. Avery gets the answer. Show how to run that exchange.
+STORY: Avery asks about a drawing. Sam checks a draft, approves its source and
+sends the answer back. Open the citation to see row 18. Set up a server or join one.
 
-FIRST VIEWPORT: Mark and navigation above the promise and quick start on the left,
-the five entries on the right. Preserve their reading order on a phone.
+FIRST VIEWPORT: A short masthead, the premise, one direct route to setup, and
+a paper plane carrying the reply between the two coworkers. Keep the desks
+together on phones.
 
-FORM: The brief pins both the inspector and the first conversation. seed: none (pinned).
+FORM: “Hand-drawn editorial art, human coworkers, black ink and orange on white.”
+The user chose this direction for the site and README. seed: none (pinned).
+The same illustration opens both pages and identifies Sidebar in link previews.
+The docs put the reader’s task first and move the outline into a disclosure on phones.
 
-FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
+FINISH: Check the source disclosure, quick start, installation links, print and
+keyboard navigation at desktop and phone widths.
