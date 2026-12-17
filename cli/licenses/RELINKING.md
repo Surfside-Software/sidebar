@@ -10,11 +10,11 @@ inputs needed to rebuild Sidebar from source and relink it against modified
 versions of those LGPL libraries. It is technical build guidance, not legal
 advice or legal clearance.
 
-## Pinned inputs for Sidebar 0.1.0
+## Pinned inputs for Sidebar 0.1.1
 
 | Component                                            | Version / revision                                                                                                      | License                                        | Upstream source                                                                                                                                |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sidebar                                              | `0.1.0` (exact release commit + `pnpm-lock.yaml`)                                                                       | MIT                                            | `https://github.com/Surfside-Software/sidebar`                                                                                                 |
+| Sidebar                                              | `0.1.1` (exact release commit + `pnpm-lock.yaml`)                                                                       | MIT                                            | `https://github.com/Surfside-Software/sidebar`                                                                                                 |
 | Bun                                                  | `1.4.4` (`bun-v1.4.4`)                                                                                                  | MIT (links LGPL libs below)                    | `https://github.com/oven-sh/bun/tree/bun-v1.4.4`                                                                                               |
 | WebKit / JavaScriptCore (in Bun)                     | `d6375c72affe0f70222cdcb45012b10f0bf3a9d5` (`WEBKIT_VERSION` in `scripts/build/deps/webkit.ts`)                         | LGPL-2.0                                       | `https://github.com/oven-sh/WebKit`                                                                                                            |
 | TinyCC (in Bun)                                      | `05f0fafaa3be31e31d7b4b5c17dc60f62c991171` (`TINYCC_COMMIT` + `patches/tinycc/tcc.h.patch` in `oven-sh/bun@bun-v1.4.4`) | LGPL-2.1                                       | `https://github.com/oven-sh/tinycc`                                                                                                            |
@@ -33,7 +33,7 @@ Prerequisites: Node `26.14.0` (`.node-version`), pnpm `12.29.0`, and Bun `1.4.4`
 ```sh
 git clone https://github.com/Surfside-Software/sidebar.git
 cd sidebar
-git checkout <release-commit-sha>
+git checkout --detach v0.1.1
 pnpm install --frozen-lockfile
 pnpm effect:setup
 pnpm build:client
