@@ -17,20 +17,10 @@ production stage only uses `app.sidebar.run`. The zone also has Email Routing
 MX records for the project mailboxes. Leave them in place. They coexist with
 the Worker's custom domains.
 
-`sidebar.run` and `www.sidebar.run` are custom domains of the production
-Worker, `sidebar-site-website-production-gsb5mbgmps3ptpz4`, attached on
-2026-12-17. The production stage declares no domain, because Alchemy's deploy
-profile can't attach domains or manage rulesets on this zone. Like tsdraft.com,
-a production deploy replaces the Worker's code under the same name, so the
-domains stay attached. To let Alchemy own them, give its token Workers custom
-domains and zone rulesets on the zone, then add the domain back to the
-production stage.
-
-Two zone settings are also made outside Alchemy, with the `cf` CLI's login.
-Always Use HTTPS is on. A dynamic redirect rule sends `www.sidebar.run` to the
-apex with a 301 and keeps the path and query string. Redirect rules run before
-Workers, so `www.sidebar.run` stays attached to the Worker. Recreate the rule
-if it's ever lost:
+Alchemy attaches `www.sidebar.run` as an alias. A zone redirect rule, created
+outside Alchemy because the deploy profile can't manage zone rulesets, sends
+it to the apex with a 301 and keeps the path and query string. Recreate it if
+it's ever lost:
 
 ```sh
 cf rulesets entrypoint replace http_request_dynamic_redirect -z sidebar.run --body '{"rules":[{"expression":"(http.host eq \"www.sidebar.run\")","action":"redirect","action_parameters":{"from_value":{"status_code":301,"target_url":{"expression":"concat(\"https://sidebar.run\", http.request.uri.path)"},"preserve_query_string":true}},"description":"www.sidebar.run to sidebar.run"}]}'
@@ -38,6 +28,13 @@ cf rulesets entrypoint replace http_request_dynamic_redirect -z sidebar.run --bo
 
 This replaces the zone's whole dynamic-redirect entrypoint. Add any other
 redirect rules to the same body.
+
+Always Use HTTPS is on for the zone, also set outside Alchemy with the `cf`
+login.
+
+Never remove `domain` from the production stage. On every deploy Alchemy
+detaches any custom domain on the Worker that the stage doesn't declare.
+Removing it took sidebar.run offline for about seven minutes on 2026-12-17.
 
 Use a Cloudflare profile or set `CLOUDFLARE_ACCOUNT_ID` and
 `CLOUDFLARE_API_TOKEN` in the operator’s shell. The account needs permission
