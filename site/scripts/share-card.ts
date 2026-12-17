@@ -1,4 +1,4 @@
-// Run after pnpm build. Use the same mark, fonts, headline and exchange as the Worker.
+// Render the site's type, mark and illustration for GitHub and link previews.
 import { chromium } from "@playwright/test";
 import { pathToFileURL } from "node:url";
 
@@ -11,23 +11,27 @@ try {
   });
 
   await page.goto(pathToFileURL(".svelte-kit/cloudflare/index.html").href);
-  await page.locator(".brand img").evaluate((image) => image.setAttribute("src", "./mark.svg"));
+  await page.evaluate(async () => {
+    await Promise.all(
+      Array.from(document.images, (image) => {
+        image.src = "." + image.getAttribute("src");
+
+        return image.decode();
+      }),
+    );
+  });
   await page.addStyleTag({
     content: `
-    body { width: 1100px }
-    header { padding: 0; height: 84px; border: 0; position:absolute; top:35px }
-    nav, #main .actions, section, footer { display:none }
-    #main .hero { height:630px; padding:0; gap:60px }
-    #main .hero > div { padding-top:84px }
-    #main .hero p { margin-bottom:0 }
-    #main h1 { font-size: 66px }
-    #main figure { font-size:16px }
+    header { padding: 40px 0 0; justify-content: center }
+    .brand { font-size: 34px }
+    .brand img { width: 46px; height: 46px }
+    header nav, #main .actions, #main p, #main section, footer { display:none }
+    #main .intro { padding: 32px 0 0 }
+    #main h1 { font-size: 68px }
+    #main .intro img { width: 1000px; margin-top: 32px }
   `,
   });
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-    await document.querySelector("img")?.decode();
-  });
+  await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: "static/share-card.png" });
 } finally {
   await browser.close();

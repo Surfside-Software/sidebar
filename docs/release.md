@@ -1,5 +1,10 @@
 # Release Sidebar
 
+Downloaded a binary? [Verify it](#verify-a-download) before you run it, and
+check the [desktop platform notes](#desktop-platforms) if your system
+blocks it. The v0.1.0 binaries and signed checksums are available on GitHub.
+The rest of this page is for maintainers who build and publish releases.
+
 Pull requests run tests only. A manual build defaults to **assemble** and
 keeps its artifacts in GitHub Actions for seven days. Do not sign, stage
 or publish without explicit authorization. Public Sigstore logs record the
@@ -34,12 +39,12 @@ The first npm staging of a new name creates a **public** placeholder.
 
 ## Release artifacts
 
-The [GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0),
-npm packages and [signed server image](#verify-the-server-image) are
-available from v0.1.0. The npm launcher `@surfside-software/sidebar` selects
-one of five optional packages.
+The [v0.1.0 GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0)
+has binaries for five platforms with a signed checksum manifest. The npm packages and the GHCR
+server image are not published yet. Once published, the npm launcher
+`@surfside-software/sidebar` will select one of five optional packages.
 
-| GitHub binary           | npm package                               |
+| GitHub binary           | Planned npm package                       |
 | ----------------------- | ----------------------------------------- |
 | `sidebar-linux-x64`     | `@surfside-software/sidebar-linux-x64`    |
 | `sidebar-linux-arm64`   | `@surfside-software/sidebar-linux-arm64`  |
@@ -99,14 +104,20 @@ On macOS, use `shasum -a 256 sidebar-darwin-arm64` for Apple silicon or
 `certutil -hashfile sidebar-win32-x64.exe SHA256`. Compare the result to
 the matching entry in the verified manifest before running the binary.
 
-For the npm tarballs, verify `packages.sha256` with
-`packages.sha256.sigstore.json` and the same client identity, then run
-`sha256sum --check packages.sha256` in the folder with all six tarballs.
-Confirm the expected release version before installing. The npm launcher
-checks the platform binary against the digest in its own manifest.
+The release’s `packages.sha256` lists the npm tarballs from the same build.
+The packages are not on npm yet. To check the tarballs, verify
+`packages.sha256` with `packages.sha256.sigstore.json` and the same client
+identity, then run `sha256sum --check packages.sha256` in the folder with
+all six tarballs. Confirm the expected release version before installing.
+Once published, the npm launcher will check the platform binary against
+the digest in its own manifest.
 The standalone updater expects a trusted SHA-256 supplied by the operator.
 
 ## Verify the server image
+
+The GHCR image is not published yet. Until it is, build the image from
+source as the [deployment guide](deployment.md#docker-compose) describes.
+These steps apply once the image is available.
 
 Find the multi-platform digest for `ghcr.io/surfside-software/sidebar:0.1.0`
 with `docker buildx imagetools inspect ghcr.io/surfside-software/sidebar:0.1.0`.

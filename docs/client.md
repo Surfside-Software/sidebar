@@ -1,12 +1,50 @@
 # Sidebar client
 
-You don't need this client to use Sidebar's tools. Codex, Claude Code,
-OpenCode and other OAuth MCP clients can connect to `/mcp` directly, as the
-[connection guide](beta.md) describes. The client adds prompt notices,
-work launchers, the terminal viewer and the optional responder.
+Turn on prompt notices to tell your agent about new questions the next
+time you type a prompt. The native client also adds launchers for Codex
+and Claude Code, a terminal viewer and an optional responder.
 
-[Install the client](#install-opt-in-and-remove) or build it from source with
-`mise install`, `pnpm install --frozen-lockfile`, `pnpm effect:setup` and
+You don’t need it to use Sidebar’s tools. Codex, Claude Code, OpenCode and
+other OAuth MCP clients can connect to `/mcp` directly, as the
+[connection guide](beta.md) describes.
+
+## Download the client
+
+The v0.1.0 binaries are on the
+[GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0).
+The npm packages are not published yet.
+
+| Platform            | Binary                  |
+| ------------------- | ----------------------- |
+| Linux x64           | `sidebar-linux-x64`     |
+| Linux arm64         | `sidebar-linux-arm64`   |
+| macOS Intel         | `sidebar-darwin-x64`    |
+| macOS Apple silicon | `sidebar-darwin-arm64`  |
+| Windows x64         | `sidebar-win32-x64.exe` |
+
+1. Download your platform’s binary, `SHA256SUMS` and
+   `SHA256SUMS.sigstore.json` into an empty folder.
+2. [Verify the signature and checksum](release.md#verify-a-download) before
+   running the binary.
+3. Install it for the current user. On Linux x64, run the following.
+
+   ```sh
+   chmod +x sidebar-linux-x64
+   ./sidebar-linux-x64 install
+   ```
+
+   On macOS, use the `darwin` file name. On Windows, run
+   `.\sidebar-win32-x64.exe install`.
+
+4. Add `~/.sidebar/bin` to your `PATH`, or call the installed binary by its
+   absolute path.
+
+Linux builds require glibc. The macOS binaries lack Apple notarization
+and the Windows binary lacks an Authenticode signature. Check the
+[platform notes](release.md#desktop-platforms) if your device blocks a binary.
+
+To build from source instead, run `mise install`,
+`pnpm install --frozen-lockfile`, `pnpm effect:setup` and
 `pnpm build:client`. Copy only `cli/dist/sidebar` or `cli/dist/sidebar.exe`.
 The installed client runs outside a project without Node or Bun.
 
@@ -70,26 +108,17 @@ Revoke an agent under **Agents**.
 
 ## Install, opt in and remove
 
-The npm launcher and GitHub binaries are available from v0.1.0.
-Choose one of these commands to install the client and connect to your
-server. Replace `https://sidebar.example.org` with your installation’s origin.
-
-```sh
-npx @surfside-software/sidebar@0.1.0 setup --server https://sidebar.example.org
-bunx @surfside-software/sidebar@0.1.0 setup --server https://sidebar.example.org
-pnpm dlx @surfside-software/sidebar@0.1.0 setup --server https://sidebar.example.org
-```
-
-Alternatively, [verify the signed checksums](release.md#verify-a-download)
-for your release binary, make it executable and run its `setup` command.
-
-Keep optional dependencies enabled so the package manager can select the
-binary for your operating system and CPU. The launcher checks the exact
-platform package version and binary digest.
-It has no install script. Setup copies the tested binary to the current
-user's `~/.sidebar/bin`. Add that directory to `PATH` or use the absolute path.
+[Download and verify the binary](#download-the-client) first. Running its
+`install` or `setup` command copies it to the current user’s
+`~/.sidebar/bin`. Add that directory to `PATH` or use the absolute path.
 An existing installation stays in place. No shell or harness startup
-files are edited. For another profile, run setup again with --profile.
+files are edited. For another profile, run setup again with `--profile`.
+
+The npm launcher `@surfside-software/sidebar` is not published yet. Once
+it is, it will select the platform package for your operating system and
+CPU and check that package’s version and binary digest. Keep optional
+dependencies enabled so the package manager can make that choice. The
+launcher has no install script.
 
 ```sh
 sidebar install

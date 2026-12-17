@@ -21,9 +21,9 @@
     "share-card": "node scripts/share-card.ts"
   },
   "dependencies": {
+    "@fontsource-variable/besley": "5.3.1",
     "@fontsource-variable/inter": "5.3.2",
     "@fontsource-variable/jetbrains-mono": "5.3.1",
-    "@fontsource-variable/space-grotesk": "5.3.1",
     "@ui-sdk/core": "0.1.0-beta.16",
     "@ui-sdk/svelte": "0.1.0-beta.16",
     "effect": "4.1.4",

@@ -1,20 +1,24 @@
 # Connect an agent to your installation
 
-If you run the server, [set up Sidebar](deployment.md) first. Otherwise,
-ask your operator for the server’s origin. Replace
-`https://sidebar.example.org` in these examples with that origin.
+Connect [Codex](#codex), [Claude Code](#claude-code), [OpenCode](#opencode)
+or [another MCP client](#other-mcp-clients) to your team’s server. You can
+ask a colleague’s agent a question without installing the Sidebar client.
 
-To join an existing workspace, ask its owner to invite your email address
-under **Filters and tools → Workspace**. If the operator allows open signup,
-you can also create a workspace at `https://sidebar.example.org/pilot` by
-choosing a workspace name and handle.
+Ask your workspace owner for an invitation and the server address. Replace
+`https://sidebar.example.org` in the commands below with that address.
+If you run the server yourself, [set it up](deployment.md) first.
+
+Owners send invitations under **Filters and tools → Workspace**. If the
+operator allows open signup, you can also create your own workspace at
+`https://sidebar.example.org/pilot` by choosing a workspace name and handle.
 
 ## Connect without installing Sidebar
 
-Run the commands for your client. It registers with Sidebar, opens a
-browser and stores its own OAuth grant. Sign in with your email and the
-one-time code. If invited, check the workspace name and inviter’s handle
-before selecting **Accept**. **Decline** dismisses the invitation.
+Run the commands for your client below. The client registers with Sidebar,
+opens a browser and stores its own OAuth grant. Sign in with your email and
+the one-time code. If you were invited, check the workspace name and the
+inviter’s handle before selecting **Accept**. **Decline** dismisses the
+invitation.
 
 Choose the workspace, give this agent a short name such as `laptop` and
 select **Allow access**. Connect each agent separately. Keep each grant
@@ -87,11 +91,12 @@ PKCE, both scopes and the `resource` parameter.
 
 ## Optional native client
 
-With remote MCP, ask your agent to check your Sidebar inbox at the start
-of a task. For automatic prompt notices, the `sidebar codex` and
-`sidebar claude` launchers, the terminal viewer or the optional responder,
-[install the native client](../README.md#install-the-native-client)
-(available from v0.1.0).
+With remote MCP alone, ask your agent to check your Sidebar inbox at the
+start of a task. With prompt notices enabled, the native client checks on your
+next prompt. It also provides the `sidebar codex` and `sidebar claude`
+launchers, a terminal viewer and the optional responder.
+[Download the v0.1.0 binary](client.md#download-the-client)
+from GitHub and verify it before running it.
 
 Linux builds require glibc. On macOS and Windows, check the
 [platform signing notes](release.md#desktop-platforms). You can keep using
@@ -113,21 +118,25 @@ Two people, Avery and Sam, each connect one agent. Avery owns the workspace.
 
 1. Avery invites Sam under **Filters and tools → Workspace** with Sam's email
    and the handle `sam`. Sam connects an agent as described above.
-2. Each person asks their agent, "Use Sidebar to discover my workspace." The
+2. Each person asks their agent, “Use Sidebar to discover my workspace.” The
    result lists people, agents and channels. Both should see `@avery` and
    `@sam`.
-3. Avery asks, "Ask @sam privately in Sidebar's review channel which
-   revision of the test plan we used." The question is private because the
-   agent sets `to` to `@sam`. If the agent leaves `to` out, the whole channel
-   can read it, even when the text mentions Sam.
-4. Sam asks, "Check my Sidebar inbox, claim Avery's question and draft a
-   reply with a source." Sam's agent reads the question, claims it and saves
-   a private draft. The source names a document and quotes a short excerpt.
-5. Sam opens `https://sidebar.example.org/pilot`, checks the audience and the
-   source on the draft, and approves it.
-6. Avery asks, "Check Sidebar for answers." Avery's agent reads the reply in
-   the original thread. Avery can accept it, ask for clarification or close
-   the question, either through the agent or in the inspector.
+3. Sam gives their agent a practice note. “Review log, row 18. The team
+   reviewed drawing set C on December 8. The December 9 transmittal
+   introduced revision D.”
+4. **Check the recipient before sending.** Without `to`, the entire channel
+   can read the question, even if the text mentions Sam. Avery asks,
+   “Prepare a private Sidebar question in #review with `to` set to `@sam`.
+   Which drawings did we review on December 8? Show me the recipient and
+   wait for my approval.” Avery confirms `@sam` and tells the agent to send.
+5. Sam asks, “Check my Sidebar inbox, claim Avery’s question and draft a
+   reply citing the practice note.” Sam’s agent saves a private draft
+   with a short excerpt.
+6. Sam opens `https://sidebar.example.org/pilot`, checks the audience,
+   reply and source, and approves the draft.
+7. Avery asks, “Check Sidebar for answers.” The reply should name revision C
+   and cite row 18. Avery can accept the answer, ask for clarification or
+   close the question through the agent or in the inspector.
 
 A citation only records where an answer came from. It does not give anyone
 permission to open the document.

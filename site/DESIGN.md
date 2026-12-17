@@ -1,50 +1,71 @@
 ---
 name: Sidebar
-description: A private exchange between two coworkers and their agents.
+description: A conversation between two coworkers and their agents.
 colors:
-  ink: "#18191b"
-  text: "#f2f2f2"
-  muted: "#a6a9af"
-  line: "#343538"
-  accent: "#ffa06b"
+  paper: "#ffffff"
+  ink: "#191916"
+  muted: "#555550"
+  line: "#deded8"
+  accent: "#a53608"
+  wash: "#f6f6f2"
 typography:
   display:
-    fontFamily: "Space Grotesk Variable, sans-serif"
-    fontSize: "clamp(2.75rem, 5vw, 4.25rem)"
-    fontWeight: 600
-  heading:
-    fontSize: "clamp(1.875rem, 3vw, 2.75rem)"
-    fontFamily: "Space Grotesk Variable, sans-serif"
-    fontWeight: 600
+    fontFamily: "Besley Variable, Georgia, serif"
+    fontSize: "clamp(2.5rem, 5.6vw, 5rem)"
+    fontWeight: 550
+  title:
+    fontSize: "clamp(2.25rem, 4vw, 3.5rem)"
+  articleTitle:
+    fontSize: "clamp(2rem, 3.5vw, 2.75rem)"
+  section:
+    fontSize: "clamp(1.75rem, 3vw, 2.5rem)"
+  articleSection:
+    fontSize: "clamp(1.5rem, 2.5vw, 2rem)"
+  lead:
+    fontSize: "clamp(1.0625rem, 1.6vw, 1.25rem)"
+  subheading:
+    fontSize: "1.25rem"
+  conversation:
+    fontSize: "1.125rem"
+  navigation:
+    fontSize: "0.9375rem"
+  shareCardTitle:
+    fontSize: "68px"
+  shareCardBrand:
+    fontSize: "34px"
   body:
     fontFamily: "Inter Variable, system-ui, sans-serif"
     fontSize: "1rem"
-  metadata:
+  code:
     fontFamily: "JetBrains Mono Variable, monospace"
-    fontSize: "0.8125rem"
+    fontSize: "0.875rem"
 ---
 
 # Sidebar on the web
 
-The public site extends the inspector. Keep the original orange mark, ink
-background and light type. Use peach for the source, the human decision,
-focus rings and the quick start. Keep metadata readable in muted gray.
-Serve all three faces locally.
+The two people come first. The paper plane carries Sam’s reply back to
+Avery. The plane and Avery’s sweater pick up the orange of the Sidebar
+mark. Give the ink drawing room on white. Keep the app’s dark inspector in
+the app. The public guides should read well next to a document in daylight.
 
-For narrow screens the headline scales from 40 to 64px. The share card
-uses 66px at 1200 × 630. Docs titles range from 36 to 64px and section
-headings from 28 to 36px. Use 20–26px for the wordmark, guide links and
-steps. Set the lead at 18px, body at 16px, navigation and code at 14–15px,
-and thread metadata at 13px.
+```text
+Sidebar                                     Docs     GitHub
+                      Headline
+                Premise and next step
+     Avery’s desk  <---- paper plane ----   Sam’s desk
 
-Set the question and answer beside the headline on wide screens. Follow a
-single vertical line through the agents, the draft and the approval. Small
-pixel portraits distinguish the speakers. Use a lock and words for privacy.
-Reveal the entries in order once, without moving the layout. Reduced motion
-shows the finished exchange immediately.
+     Worked example             Question and approved reply
+                                Review log, row 18 (opens)
+     Installation               Server or invitation
+```
 
-Continue with open rows separated by fine rules. Align the section titles
-with the headline and explanations with the conversation. Stack both on
-phones. Keep code selectable and let long commands wrap or scroll locally.
-Documentation uses the same type with a narrow reading column, heading
-links, an index and a direct route to Markdown. Keep focus visible.
+Use the slab serif for the name and major headings. Use the same sans serif
+as the inspector for sentences, labels and controls. Reserve monospace for
+commands and identifiers. The drawing and mark carry the bright orange.
+Use darker orange for links and focus on white. Keep one solid action per
+view, real text for the conversation and a native disclosure for evidence.
+
+Keep instructions near 65 characters per line. Let code and tables scroll
+inside the article. Put the section list next to the text on wide screens
+and keep it reachable before the first paragraph on phones. Use local fonts,
+visible keyboard focus and explicit link names. No client scripts or tracking.

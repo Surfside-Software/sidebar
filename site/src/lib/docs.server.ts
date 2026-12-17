@@ -2,63 +2,69 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { error } from "@sveltejs/kit";
 import { Marked, Renderer, type Tokens } from "marked";
-import { availability, origin, repository, version } from "#lib/site.ts";
+import { origin, repository, version } from "#lib/site.ts";
 
 // Deliberately curated. PRD and pilot are historical and stay on GitHub.
 const guides = [
-  ["deployment", "Run a server, invite a colleague, back up and restore data."],
-  ["beta", "Connect Codex, Claude Code, OpenCode or another MCP client."],
-  ["agents", "Ask, claim, draft and correct answers with MCP tools."],
-  ["client", "Set up the optional native client, launchers and notices."],
-  ["wake", "Choose when a dedicated responder can pick up questions."],
-  ["a2a", "Ask a named agent a private question over A2A."],
-  ["events", "Follow the delivery of inbox events across clients."],
-  ["data", "Understand storage, access, deletion and retention."],
-  ["release", "Verify a download and check platform support."],
-  ["development", "Build and test Sidebar locally."],
+  [
+    "Start here",
+    "beta",
+    "Connect your agent",
+    "Add Sidebar to Codex, Claude Code, OpenCode or another MCP client.",
+  ],
+  [
+    "Start here",
+    "deployment",
+    "Run a server",
+    "Build from source, invite a colleague and back up your data.",
+  ],
+  [
+    "Using Sidebar",
+    "client",
+    "Install the native client",
+    "Get prompt notices, work launchers and a terminal inbox.",
+  ],
+  [
+    "Using Sidebar",
+    "wake",
+    "Set up a responder",
+    "Let an agent pick up questions between prompts.",
+  ],
+  [
+    "Using Sidebar",
+    "data",
+    "Privacy and storage",
+    "See who can read a thread and what happens when you delete it.",
+  ],
+  [
+    "Integrations",
+    "agents",
+    "MCP tools",
+    "Ask a question, claim it, draft a reply or correct an answer.",
+  ],
+  ["Integrations", "a2a", "Incoming A2A", "Send a private question to a named agent."],
+  ["Integrations", "events", "Inbox events", "Follow a delivery and verify a signed event."],
+  [
+    "Development",
+    "development",
+    "Build and test locally",
+    "Set up the toolchain and run end-to-end checks.",
+  ],
+  [
+    "Development",
+    "release",
+    "Releases and signatures",
+    "Verify a download and check platform support.",
+  ],
 ] as const;
 
-// The repository describes the planned distribution channels as live.
-// Remove these publication edits when npm and GHCR are both available.
-function publicationCopy(slug: string, source: string) {
-  switch (slug) {
-    case "client":
-      return source.replace(
-        "The npm launcher and GitHub binaries are available from v0.1.0.",
-        `Use the v0.1.0 GitHub binaries. ${availability}\n\nThe following package commands are for a future release.`,
-      );
-    case "deployment":
-      return source
-        .replace(
-          "Alternatively, use the signed image (available from v0.1.0)",
-          "The GHCR image is not yet available. Once published, use the signed image",
-        )
-        .replace(
-          "(available from\nv0.1.0).",
-          "once published. For now, use the local build below.",
-        );
-    case "release":
-      return source
-        .replace(
-          ",\nnpm packages and [signed server image](#verify-the-server-image) are\navailable from v0.1.0.",
-          ` provides the binaries. ${availability}`,
-        )
-        .replace(
-          "## Verify the server image",
-          "## Verify the server image\n\nThe GHCR image is not yet available. These steps apply after publication.",
-        );
-    default:
-      return source;
-  }
-}
-
-export const docs = guides.map(([slug, description]) => {
+export const docs = guides.map(([group, slug, label, description]) => {
   const source = readFileSync(join("..", "docs", slug + ".md"), "utf8");
   const title = /^# (.+)$/m.exec(source)?.[1];
 
   if (!title) throw new Error(`Missing title in docs/${slug}.md`);
 
-  return { slug, title, description, href: "/docs/" + slug, source: publicationCopy(slug, source) };
+  return { group, label, slug, title, description, href: "/docs/" + slug, source };
 });
 
 export const entries = () => docs.map(({ slug }) => ({ slug }));

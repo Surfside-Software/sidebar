@@ -1,20 +1,31 @@
 # Running Sidebar
 
+Run a server, sign in and invite a colleague. Your server stores the
+questions, drafts and citations. The [original documents stay where they
+are](data.md#what-the-workspace-stores).
+
 ## Self-host a single installation
 
-Run one server with Docker Compose or `sidebar serve`. Both run the same
-Worker through Miniflare and workerd, with local SQLite files for D1 and
-Durable Objects. Use one replica per volume and keep SQLite on a local disk.
-You need an HTTPS reverse proxy and a mail provider. You can also
-[run the Worker on Cloudflare](#running-on-cloudflare).
+You need Docker with Compose, a domain with an HTTPS reverse proxy, and a
+mail provider that can send sign-in codes. [Configure the server](#configure-the-server)
+before building the image from source with Docker Compose. The
+[foreground server](#foreground-server) runs the same image with
+`sidebar serve`. You can also [run the Worker on Cloudflare](#running-on-cloudflare).
+
+Compose and `sidebar serve` both run the same Worker through Miniflare and
+workerd, with local SQLite files for D1 and Durable Objects. Use one replica
+per volume and keep SQLite on a local disk.
 
 ### Configure the server
 
-From a checkout of the repository, copy [the example configuration](../.env.example)
-and restrict access to your account.
+Start in a new directory. If you already have a v0.1.0 checkout, skip the
+first two commands. Copy [the example configuration](../.env.example) only
+if you don’t already have a `.env` file.
 
 ```sh
-cp .env.example .env
+git clone --depth 1 --branch v0.1.0 https://github.com/Surfside-Software/sidebar.git
+cd sidebar
+cp -n .env.example .env
 chmod 600 .env
 ```
 
@@ -42,44 +53,55 @@ and public listeners.
 
 ### Docker Compose
 
-Build from source and store the database in the `data` volume.
+From the checkout, build the image and start the server. The database
+lives in the `data` volume.
 
 ```sh
 docker compose up -d --build --wait
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/healthz
 ```
 
-Alternatively, use the signed image (available from v0.1.0) with Compose
-2.24.4 or later. [Verify the image](release.md#verify-the-server-image)
-in the same shell to set `SIDEBAR_IMAGE` to the verified image reference.
-The second file removes the build context. Use both files for subsequent
+Expect `204` once the database is ready. [Sign in and invite a colleague](#sign-in-and-invite-a-colleague)
+to check mail delivery.
+
+To upgrade, stop the server, [back up the volume](#offline-export-and-recovery)
+and keep the old image. Check out the new release, build it, then start the
+server and test sign-in. To roll back, restore the backup to a clean
+volume and rebuild the previous release.
+
+**After the signed image is published.** No GHCR image is available yet.
+Once one is, you will be able to use it with Compose 2.24.4 or later instead
+of building. [Verify the image](release.md#verify-the-server-image) in the
+same shell to set `SIDEBAR_IMAGE` to the verified image reference. The
+second file removes the build context. Use both files for subsequent
 commands.
 
 ```sh
 docker compose -f compose.yaml -f compose.image.yaml up -d --wait
 ```
 
-To upgrade, stop the server, [back up the volume](#offline-export-and-recovery)
-and keep the old image. Verify and select the new image, then start the
-server and test sign-in. To roll back, restore the backup to a clean
-volume and use the previous image.
+With a published image, upgrade by verifying and selecting the new image
+instead of rebuilding, and roll back to the previous image.
 
 ### Foreground server
 
-[Install the native client](../README.md#install-the-native-client)
-and [verify the image](release.md#verify-the-server-image) (available from
-v0.1.0). `sidebar serve` uses a local Docker engine and never pulls an image.
-Pull the verified digest first. Without `--image`, the client looks for
-`ghcr.io/surfside-software/sidebar` tagged with the client version.
+`sidebar serve` runs the server in your terminal. It uses a local Docker
+engine and never pulls an image. [Install the native client](client.md#download-the-client)
+from the v0.1.0 GitHub release, then build the image from the checkout.
 
 ```sh
-docker pull "$SIDEBAR_IMAGE"
-sidebar serve --config "$PWD/.env" --image "$SIDEBAR_IMAGE" --data "$HOME/sidebar-data"
+docker build -t sidebar:local .
+sidebar serve --config "$PWD/.env" --image sidebar:local --data "$HOME/sidebar-data"
 ```
 
-For a local build without a registry, run `docker build -t sidebar:local .`
-and pass `--image sidebar:local`. To run without Docker, install dependencies
-as in the [development guide](development.md) and use Node 26.14 or later
-with the matching checkout, Miniflare and its native workerd package.
+Without `--image`, the client looks for `ghcr.io/surfside-software/sidebar`
+tagged with the client version. That image is not published yet, so pass
+`--image` until it is. Once it is, [verify it](release.md#verify-the-server-image),
+pull the verified digest and pass `--image "$SIDEBAR_IMAGE"`.
+
+To run without Docker, install dependencies as in the
+[development guide](development.md) and use Node 26.14 or later with the
+matching checkout, Miniflare and its native workerd package.
 
 ```sh
 pnpm build
@@ -242,9 +264,9 @@ signature works once. Both actions record the IDs, reason, time and actor
 
 ## Offline export and recovery
 
-These commands use a Compose build from source. For the signed image, pass
-`-f compose.yaml -f compose.image.yaml` after every `docker compose` and
-replace `build sidebar` with `pull sidebar`.
+These commands use a Compose build from source. Once a signed image is
+published and you run it, pass `-f compose.yaml -f compose.image.yaml`
+after every `docker compose` and replace `build sidebar` with `pull sidebar`.
 
 Stop writes before copying the SQLite volume. Protect the archive like
 the database. Store a separate, private copy of the configuration,
