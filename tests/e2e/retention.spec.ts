@@ -112,7 +112,16 @@ test("directory cleanup runs once per day and keeps permanent workspace and hand
       ('studio','@avery','accepted','@avery',?2)`)
       .bind(now - 367 * day, now - 364 * day)
       .run();
+
+    const quotas = async () =>
+      (await identity.prepare("SELECT bucket FROM quotas ORDER BY bucket").all()).results;
+
+    await identity
+      .prepare("INSERT INTO quotas VALUES ('expired',?,1),('live',?,2)")
+      .bind(now - 1, now + day)
+      .run();
     await directory.roster("studio");
+    expect(await quotas()).toEqual([{ bucket: "live" }, { bucket: "membership-history" }]);
 
     const retained = [
       { event: "workspace deleted" },
@@ -129,6 +138,7 @@ test("directory cleanup runs once per day and keeps permanent workspace and hand
     await identity.exec("UPDATE quotas SET until=0");
     await directory.roster("another");
     expect(await history()).toEqual(retained);
+    expect(await quotas()).toEqual([{ bucket: "membership-history" }]);
   } finally {
     await local.dispose();
   }

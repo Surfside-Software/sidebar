@@ -78,8 +78,9 @@ workspace's first use after upgrade. Cleanup leaves threads, their claim
 and approval history, and current claims intact.
 
 The first roster request after each 24-hour interval purges membership
-history older than one year across the installation. Workspace deletion
-records stay permanently so a reused name gets a fresh storage key.
+history older than one year and expired quota counters across the installation.
+Workspace deletion records stay permanently so a reused name gets a fresh
+storage key.
 Handle retirement records stay permanently to prevent reassignment.
 
 In workspace settings, an owner can confirm the workspace name to delete

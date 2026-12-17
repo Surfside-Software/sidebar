@@ -94,6 +94,48 @@ A code expires in five minutes. If you close the original tab, use
 [Enter an existing code](https://staging.sidebar.run/connect?code).
 Resume an interrupted OAuth connection from its client.
 
+## Operator controls
+
+A block applies to one email address across the installation. The person
+still sees **Check your email**, but Sidebar sends no code and rejects any
+outstanding code. Browser sessions and agent grants lose access on the next
+request. The person cannot accept invitations or create workspaces.
+
+From the checkout, use `cf d1 list` to find the UUID of the target
+installation’s `IDENTITY` database. Match it to the same stage’s private
+config file. The script uses `SIDEBAR_SECRET` to generate SQL locally.
+The block list stores only the keyed address digest, a reason code and the time.
+Use a code such as `spam` or `harassment` without personal details.
+
+To block an address with Cloudflare CLI 1.1, run the following in Bash.
+This version uses `cf d1 query` to execute SQL.
+
+```sh
+config="$HOME/.local/share/sidebar/production/config.env"
+database_id="replace-with-identity-database-uuid"
+read -r -p "Account email: " email
+sql=$(env -u SIDEBAR_SECRET node --env-file="$config" scripts/block-account.ts block "$email" spam) &&
+  cf d1 query "$database_id" --sql "$sql"
+```
+
+To unblock, use the same settings and address. Unexpired sessions and
+grants can work again.
+
+```sh
+sql=$(env -u SIDEBAR_SECRET node --env-file="$config" scripts/block-account.ts unblock "$email") &&
+  cf d1 query "$database_id" --sql "$sql"
+```
+
+If you use Wrangler, replace the `cf d1 query` line in either command with
+`wrangler d1 execute "$database_name" --remote --command "$sql"`, using
+the installation’s database name.
+
+Blocking leaves account and workspace data intact. If deletion is also
+required, coordinate the existing [account deletion](data.md#deletion-and-retention)
+flow separately. **Delete my account** requires the account holder’s
+signed-in session, so it requires lifting the block. Reapply the block
+after deletion to prevent a new signup at that address.
+
 ## Self-host a single installation
 
 Use Docker Compose with an operator-managed mail service and an HTTPS reverse
