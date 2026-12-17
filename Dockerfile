@@ -21,7 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY --from=production /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json LICENSE ./
-COPY src/directory.ts src/inbox.ts src/hosting.ts ./src/
+COPY src/directory.ts src/inbox.ts src/hosting.ts src/mail-preferences.ts ./src/
 COPY scripts/standalone.ts scripts/gateway.ts scripts/runtime.ts scripts/storage.ts scripts/server-config.ts ./scripts/
 COPY migrations ./migrations
 USER node
