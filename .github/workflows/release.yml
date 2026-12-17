@@ -90,8 +90,9 @@ jobs:
               200) echo "Checking previously published $name@$version" ;;
               *) echo "Registry returned HTTP $status for $name@$version" >&2; exit 1 ;;
             esac
-            # Wait for an unauthenticated download and compare the actual bytes, even on reruns.
-            curl -fsS --max-time 90 --retry 8 --retry-delay 5 --retry-all-errors \
+            # npm scans uploads before serving them. Retry only the public download.
+            echo "Waiting up to 20 minutes for $name@$version to become available"
+            curl -fsS --max-time 90 --retry 80 --retry-delay 15 --retry-max-time 1200 --retry-all-errors \
               "$url/-/$name-$version.tgz" -o published.tgz
             cmp "$file" published.tgz
             echo "Verified $name@$version"

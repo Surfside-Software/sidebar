@@ -80,9 +80,12 @@ in the `release` environment on `main`.
    It checks each public archive’s integrity before proceeding and publishes
    the launcher last. npm attaches provenance through GitHub Actions.
 
-If a run stops partway through, check the failed step and rerun the job.
-Matching versions are skipped. If an existing version differs from the
-signed archive, stop and investigate. Never move a tag or reuse a version.
+[npm scans each upload](https://github.blog/changelog/2026-07-28-npm-publish-time-malware-scanning-and-dual-use-metadata/)
+before serving it. The job waits up to 20 minutes per package. If it times
+out after npm accepts a package, wait until you can download that version
+before rerunning the failed job. The job checks existing downloads against
+the signed archives and skips matching uploads. If the bytes differ, stop
+and investigate. Never move a tag or reuse a version.
 
 Each package uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
 with GitHub Actions, repository `Surfside-Software/sidebar`, workflow
