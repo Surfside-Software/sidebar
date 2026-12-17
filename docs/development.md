@@ -78,7 +78,7 @@ The Native client workflow runs native tests on glibc Linux and macOS
 The package-runner check runs on the four Linux and macOS runners. Manual runs collect the binaries, build
 an exact set of platform packages, and generate SHA256SUMS and npm
 tarballs. See the [release guide](release.md) for licensing, draft modes,
-Sigstore verification and npm staging. The launcher `@surfside-software/sidebar`
+Sigstore verification and npm publishing. The launcher `@surfside-software/sidebar`
 pins five optional packages named `@surfside-software/sidebar-<os>-<cpu>`
 to its exact version. Separate packages let the package manager select
 one binary without an install script or a second download from GitHub.
