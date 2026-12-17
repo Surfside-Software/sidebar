@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "generatorVersion": "0.7.0",
+  "settings": {
+    "name": "sidebar-site",
+    "profile": "web",
+    "authentication": "none",
+    "layout": "folder"
+  },
+  "effectRevision": "289a53f7b1fc40049219c6e69022db2fb859c356",
+  "references": "skipped"
+}

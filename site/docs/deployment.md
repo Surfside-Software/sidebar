@@ -1,0 +1,43 @@
+# Website deployment
+
+The site has its own Alchemy stack, `sidebar-site`. It serves prerendered
+assets with no storage bindings. CI only verifies the build. Run all site
+commands from `site/`.
+
+| Stage       | Domain                                                      |
+| ----------- | ----------------------------------------------------------- |
+| development | Local development, no custom domain                         |
+| staging     | site-staging.sidebar.run                                    |
+| production  | sidebar.run, with a permanent redirect from www.sidebar.run |
+
+## Before the first production deployment
+
+The existing [application stack](../../alchemy.run.ts) still declares
+`sidebar.run` as an alias of `app.sidebar.run` and redirects `www.sidebar.run`.
+Do not deploy that production stage alongside the site. Resolve ownership of
+both hostnames before promoting the site. The existing Cloudflare zone has
+Email Routing MX records. Leave them in place. They coexist with a Worker
+custom domain.
+
+Use a Cloudflare profile or set `CLOUDFLARE_ACCOUNT_ID` and
+`CLOUDFLARE_API_TOKEN` in the operator’s shell. The account needs permission
+to deploy Workers, attach custom domains and manage the zone’s redirect rules.
+Keep credentials out of public Vite variables.
+
+Alchemy stores local state in the deploying checkout’s ignored `.alchemy/`
+directory. Use one persistent checkout for both stages, back up the state
+privately and restore it before moving deployment to a different machine.
+
+## Manual promotion
+
+After authorization, use a clean checkout and run `pnpm verify`, followed
+by `pnpm deploy:staging`. Record the full commit SHA. Check the staging
+home page, the raw and rendered guides, robots, share card, sitemap and agent
+indexes. Canonical URLs point to production in both stages.
+
+After production approval, set `STAGED_COMMIT` to the full SHA tested on
+staging and run `pnpm deploy:production` from that same commit. The script
+checks the working tree and compares the SHA. The operator verifies the staging
+result. Confirm that the www redirect preserves paths and query strings.
+To roll back, verify and promote the previous known good commit through the
+same stages with the same state.
