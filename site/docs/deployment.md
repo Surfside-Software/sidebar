@@ -4,24 +4,34 @@ The site has its own Alchemy stack, `sidebar-site`. It serves prerendered
 assets with no storage bindings. CI only verifies the build. Run all site
 commands from `site/`.
 
-| Stage       | Domain                                                      |
-| ----------- | ----------------------------------------------------------- |
-| development | Local development, no custom domain                         |
-| staging     | site-staging.sidebar.run                                    |
-| production  | sidebar.run, with a permanent redirect from www.sidebar.run |
+| Stage       | Domain                                       |
+| ----------- | -------------------------------------------- |
+| development | Local development, no custom domain          |
+| staging     | site-staging.sidebar.run                     |
+| production  | sidebar.run; www.sidebar.run redirects to it |
 
-## Before the first production deployment
+## Hostnames
 
-The existing [application stack](../../alchemy.run.ts) still declares
-`sidebar.run` as an alias of `app.sidebar.run` and redirects `www.sidebar.run`.
-Do not deploy that production stage alongside the site. Resolve ownership of
-both hostnames before promoting the site. The existing Cloudflare zone has
-Email Routing MX records. Leave them in place. They coexist with a Worker
-custom domain.
+The site owns `sidebar.run` and `www.sidebar.run`. The application's
+production stage only uses `app.sidebar.run`. The zone also has Email Routing
+MX records for the project mailboxes. Leave them in place. They coexist with
+the Worker's custom domains.
+
+Alchemy attaches `www.sidebar.run` as an alias. A zone redirect rule, created
+outside Alchemy because the deploy profile can't manage zone rulesets, sends
+it to the apex with a 301 and keeps the path and query string. Recreate it if
+it's ever lost:
+
+```sh
+cf rulesets entrypoint replace http_request_dynamic_redirect -z sidebar.run --body '{"rules":[{"expression":"(http.host eq \"www.sidebar.run\")","action":"redirect","action_parameters":{"from_value":{"status_code":301,"target_url":{"expression":"concat(\"https://sidebar.run\", http.request.uri.path)"},"preserve_query_string":true}},"description":"www.sidebar.run to sidebar.run"}]}'
+```
+
+This replaces the zone's whole dynamic-redirect entrypoint. Add any other
+redirect rules to the same body.
 
 Use a Cloudflare profile or set `CLOUDFLARE_ACCOUNT_ID` and
 `CLOUDFLARE_API_TOKEN` in the operator’s shell. The account needs permission
-to deploy Workers, attach custom domains and manage the zone’s redirect rules.
+to deploy Workers and attach custom domains.
 Keep credentials out of public Vite variables.
 
 Alchemy stores local state in the deploying checkout’s ignored `.alchemy/`

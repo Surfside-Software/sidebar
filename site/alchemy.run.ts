@@ -10,7 +10,9 @@ export default Alchemy.Stack(
 
     const domain = yield* Match.value(stage).pipe(
       Match.when("production", () =>
-        Effect.succeed({ name: "sidebar.run", redirects: ["www.sidebar.run"] }),
+        // www is attached as an alias. A zone redirect rule, managed outside Alchemy, sends it to
+        // the apex with a 301. See docs/deployment.md.
+        Effect.succeed({ name: "sidebar.run", aliases: ["www.sidebar.run"] }),
       ),
       Match.when("staging", () => Effect.succeed("site-staging.sidebar.run")),
       Match.when("development", () => Effect.succeed(null)),

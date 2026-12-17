@@ -64,8 +64,12 @@ if (sync.status !== 0) process.exit(sync.status ?? 1);
 
 const alchemy = fileURLToPath(new URL("../node_modules/alchemy/bin/cli.js", import.meta.url));
 
-const result = spawnSync(process.execPath, [alchemy, "deploy", "--stage", stage], {
-  stdio: "inherit",
-});
+const result = spawnSync(
+  process.execPath,
+  [alchemy, "deploy", "--stage", stage, "--no-input", "--yes"],
+  {
+    stdio: "inherit",
+  },
+);
 
 process.exit(result.status ?? 1);
