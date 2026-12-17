@@ -32,30 +32,28 @@ The first npm staging of a new name creates a **public** placeholder.
   technical guides alone do not constitute legal clearance. Never attach
   private source to a public release without permission.
 
-## Friends beta
+## Release artifacts
 
-The [remote MCP path](beta.md) needs no release. Before inviting friends,
-confirm the hosted pilot's `/.well-known/oauth-protected-resource/mcp`
-answers, invite each person by email and handle, and have one person
-complete the [first private exchange](beta.md#first-private-exchange).
+The [GitHub release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0),
+npm packages and [signed server image](#verify-the-server-image) are
+available from v0.1.0. The npm launcher `@surfside-software/sidebar` selects
+one of five optional packages.
 
-Distributing the native client to friends also needs these steps. Each one
-needs explicit authorization.
-
-1. Merge to main with green **Verify** and **Native client** checks on all
-   five platforms.
-2. Complete the licensing review under [Before distribution](#before-distribution).
-3. Run **Native client** in `assemble` mode, then `signed-draft`. Review the
-   draft's binaries, notices and manifests.
-4. Publish the GitHub release, or give friends the binaries and the
-   `SHA256SUMS` digests through a trusted channel.
-5. Optionally stage and approve the npm packages as described below. Until
-   then, the `npx` commands in the [client guide](client.md) will fail.
+| GitHub binary           | npm package                               |
+| ----------------------- | ----------------------------------------- |
+| `sidebar-linux-x64`     | `@surfside-software/sidebar-linux-x64`    |
+| `sidebar-linux-arm64`   | `@surfside-software/sidebar-linux-arm64`  |
+| `sidebar-darwin-x64`    | `@surfside-software/sidebar-darwin-x64`   |
+| `sidebar-darwin-arm64`  | `@surfside-software/sidebar-darwin-arm64` |
+| `sidebar-win32-x64.exe` | `@surfside-software/sidebar-win32-x64`    |
 
 ## Native client
 
-Run **Native client** on main. The three draft modes use the release
-environment. None publishes a GitHub release or approves an npm package.
+Check **Verify** on main, then run **Native client** manually in `assemble`
+mode to test all five platforms. Pull requests test Linux x64 only. Review
+the binaries and notices before signing. The three draft modes use the
+release environment. A maintainer must separately authorize and publish
+the GitHub release and approve the npm packages.
 
 | Mode                         | Result                                                                        |
 | ---------------------------- | ----------------------------------------------------------------------------- |
@@ -96,6 +94,11 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json \
 grep '  sidebar-linux-x64$' SHA256SUMS | sha256sum --check -
 ```
 
+On macOS, use `shasum -a 256 sidebar-darwin-arm64` for Apple silicon or
+`shasum -a 256 sidebar-darwin-x64` for Intel. On Windows, use
+`certutil -hashfile sidebar-win32-x64.exe SHA256`. Compare the result to
+the matching entry in the verified manifest before running the binary.
+
 For the npm tarballs, verify `packages.sha256` with
 `packages.sha256.sigstore.json` and the same client identity, then run
 `sha256sum --check packages.sha256` in the folder with all six tarballs.
@@ -103,14 +106,20 @@ Confirm the expected release version before installing. The npm launcher
 checks the platform binary against the digest in its own manifest.
 The standalone updater expects a trusted SHA-256 supplied by the operator.
 
-For the [standalone image](deployment.md), verify the multi-platform
-digest after a signed release. Replace the placeholder with the expected
-digest and pin the same digest in Compose.
+## Verify the server image
+
+Find the multi-platform digest for `ghcr.io/surfside-software/sidebar:0.1.0`
+with `docker buildx imagetools inspect ghcr.io/surfside-software/sidebar:0.1.0`.
+Use the top-level `Digest` value, including `sha256:`. Verify it with Cosign 3
+before using the image in [Compose or `sidebar serve`](deployment.md).
 
 ```sh
+DIGEST=sha256:replace-with-the-index-digest
+workflow=https://github.com/Surfside-Software/sidebar/.github/workflows
 cosign verify --certificate-identity "$workflow/image.yml@refs/heads/main" \
-  --certificate-oidc-issuer "$issuer" \
-  "ghcr.io/surfside-software/sidebar@sha256:${DIGEST:?set DIGEST to the expected hex digest}"
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  "ghcr.io/surfside-software/sidebar@$DIGEST" &&
+  export SIDEBAR_IMAGE="ghcr.io/surfside-software/sidebar@$DIGEST"
 ```
 
 GHCR receives the image before signing. If verification fails, stop
@@ -118,8 +127,8 @@ distribution and investigate that digest. Do not overwrite the tag.
 
 ## Desktop platforms
 
-The pilot has no Windows Authenticode signature or Apple Developer ID
-notarization. Sigstore verifies release origin separately. A downloaded
+The Windows binary has no Authenticode signature. Apple has not notarized
+the macOS binaries. Sigstore verifies release origin separately. A downloaded
 Windows CLI can trigger [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
 Smart App Control and organization policy can also restrict unsigned
 executables installed by package managers. macOS Gatekeeper may require a
