@@ -43,8 +43,8 @@ a POSIX shell. To explore without setting up mail, [try the local demo](#develop
 
 ### Run a server
 
-Build the [v0.1.0 release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0)
-from source. The prebuilt server image and npm packages aren’t published yet.
+Get the [v0.1.0 release](https://github.com/Surfside-Software/sidebar/releases/tag/v0.1.0)
+for its Compose files and example configuration.
 
 ```sh
 git clone --depth 1 --branch v0.1.0 https://github.com/Surfside-Software/sidebar.git
@@ -60,7 +60,9 @@ Keep it private and back it up. Your data volume is tied to that secret and
 address on first use.
 
 Point the proxy at `http://127.0.0.1:8787`, preserving `Host` and `Origin`.
-From the same directory, start the server and check the database.
+To skip the build on Linux x64 or ARM64, follow the
+[signed image instructions](docs/deployment.md#signed-server-image).
+To build from source, run these commands in the same directory.
 
 ```sh
 docker compose up -d --build --wait

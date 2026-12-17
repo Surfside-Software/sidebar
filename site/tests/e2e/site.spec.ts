@@ -8,6 +8,10 @@ test("a private exchange ends with the approved source and leads to the quick st
   await expect(page.locator("h1")).toHaveText(headline);
   await expect(page.getByRole("link", { name: "Run Sidebar" })).toHaveAttribute("href", quickStart);
   await expect(page.getByRole("link", { name: "v0.1.0 release" })).toHaveAttribute("href", release);
+  await expect(page.getByRole("link", { name: "signed server image" })).toHaveAttribute(
+    "href",
+    "/docs/deployment#signed-server-image",
+  );
   await expect(page.locator(".intro img")).toHaveJSProperty("naturalWidth", 2061);
   await expect(page.locator("#example")).toContainText("private reply");
   await expect(page.locator("#example")).toContainText("Sam approves");

@@ -16,7 +16,7 @@ const guides = [
     "Start here",
     "deployment",
     "Run a server",
-    "Build from source, invite a colleague and back up your data.",
+    "Use a signed image or build from source, then invite a colleague.",
   ],
   [
     "Using Sidebar",
