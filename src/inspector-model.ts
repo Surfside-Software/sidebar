@@ -2,7 +2,7 @@ import { Effect, Schema, Stream } from "effect";
 import { Command, Subscription, UiSchema } from "effect/ui";
 import { InspectorAction } from "./agents.ts";
 import { BrowserSnapshot, RequestRejected, submit, workspace } from "./api.ts";
-import { channels, Change, Thread, Channel } from "./inbox.ts";
+import { overdue, channels, Change, Thread, Channel } from "./inbox.ts";
 import { AgentClient } from "./onboarding.ts";
 import { clientFor, delivery, status, traceEvents } from "./trace.ts";
 
@@ -19,6 +19,7 @@ const View = Schema.Literals([
 export const filters = [
   "All",
   "Waiting",
+  "Overdue",
   "Failed",
   "Answered",
   "Accepted",
@@ -54,12 +55,16 @@ export const Model = Schema.Struct({
 export type Model = typeof Model.Type;
 
 /** Search only the events in the already loaded workspace. */
-export function visibleThreads(model: Pick<Model, "threads" | "filter" | "channel" | "search">) {
+export function visibleThreads(
+  model: Pick<Model, "threads" | "filter" | "channel" | "search"> & { readonly fetchedAt?: number },
+) {
   const query = model.search.toLowerCase().trim();
   const terms = query.split(/\s+/);
 
   return model.threads.filter((thread) => {
-    if (model.filter === "Failed") {
+    if (model.filter === "Overdue") {
+      if (!overdue(thread, model.fetchedAt ?? 0)) return false;
+    } else if (model.filter === "Failed") {
       if (delivery(thread).outcome !== "Failed") return false;
     } else if (model.filter !== "All" && model.filter !== status(thread)) return false;
 

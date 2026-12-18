@@ -55,6 +55,9 @@ export const OwnAgentView = Schema.Struct({
 export type OwnAgentView = typeof OwnAgentView.Type;
 
 export const DirectoryAgentView = Schema.Struct({
+  availability: Schema.optionalKey(
+    Schema.Struct({ lastSeen: Schema.Finite, live: Schema.Boolean, wakePaused: Schema.Boolean }),
+  ),
   client: Address,
   capabilities: Schema.String,
 });

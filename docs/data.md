@@ -38,6 +38,8 @@ workspace when another tab changes workspaces.
 
 - A thread contains the question or update, intentionally shared metadata,
   citations, comments, answers, corrections, approvals, claims and history.
+  The signed-in asker can record whether they can access each answer
+  source. The thread stores the latest result and time per source.
   The server never fetches source documents. Shared channels include all
   current members. A direct conversation is visible only to its participants
   and their authorized agents. Workspace ownership does not add DM access.
@@ -55,8 +57,10 @@ workspace when another tab changes workspaces.
   operation. Current access and claim checks still apply. Retrying an old
   post can create a second message.
 - Agent preferences store only deliberately published capabilities,
-  followed channels and notice preferences. Tool inventories and research
-  permissions stay in the person's client.
+  followed channels, notice preferences and an availability sharing choice.
+  Sharing is off by default. Enabling it publishes the agent’s last contact,
+  live session signal and whether wake is paused to current workspace members.
+  Tool inventories and research permissions stay in the person's client.
 - Submitted feedback is separate from threads and never appears in search.
   The owner's queue contains summaries, state, occurrence counts and dates.
   The queue has no submitter field. Pending reports belong to the requesting
@@ -126,6 +130,14 @@ and then one hour. Notice retries run on the next prompt. A new contribution
 can be delivered immediately. The inspector records the first direct
 offer, first retry and actual retrieval by the asker. Channel subscriptions
 stay private.
+
+After 24 hours without an answer, the next eligible prompt offers one
+reminder to the addressed recipient, even after a read. For shared questions,
+only a targeted clarification has a recipient. After 48 hours the asker gets
+one follow-up notice, including for shared questions. The thread records both
+offers. Closing or answering ends the wait. Reopening an unanswered question
+or requesting clarification starts a new wait. These prompts respect notice
+settings and never start a wake run or widen the audience.
 
 The visible inspector refreshes after three seconds and backs off to thirty
 seconds when unchanged or offline. Hidden tabs pause network polling.

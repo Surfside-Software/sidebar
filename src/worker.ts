@@ -25,6 +25,7 @@ import {
 } from "./agents.ts";
 import {
   activity,
+  checkSource,
   currentThread,
   exchange,
   noticeFor,
@@ -185,6 +186,26 @@ export class Workspace extends DurableObject {
       .sort((a, b) => b.lastSeen - a.lastSeen);
   }
 
+  private availability(entry: typeof Connection.Type, prefs: Preferences, now: number) {
+    if (!prefs.shareAvailability) return;
+
+    const row = this.sql
+      .exec(
+        `SELECT EXISTS(SELECT 1 FROM live_sessions WHERE client=? AND until>?) AS live,
+       EXISTS(SELECT 1 FROM wake_policies WHERE client=? AND state='paused') AS paused`,
+        entry.client,
+        now,
+        entry.client,
+      )
+      .one();
+
+    return {
+      lastSeen: entry.lastSeen,
+      live: row.live === 1,
+      wakePaused: row.paused === 1,
+    };
+  }
+
   private profiles() {
     const profiles = new Map<Client, Preferences>();
 
@@ -313,7 +334,7 @@ export class Workspace extends DurableObject {
         this.sql.exec("INSERT INTO audit VALUES(?,?,?,?)", owner, "revoked", address, now);
       }
 
-      const action = input.review ?? input.resolve;
+      const action = input.review ?? input.resolve ?? input.check;
 
       if (action) {
         const item = this.store.read(action.id);
@@ -322,9 +343,11 @@ export class Workspace extends DurableObject {
         const thread = forAgent(item, owner, now);
 
         const next =
-          "decision" in action
-            ? reviewDraft(owner, thread, action, now)
-            : resolveQuestion(owner, action, thread, now);
+          "accessible" in action
+            ? checkSource(owner, thread, action, now)
+            : "decision" in action
+              ? reviewDraft(owner, thread, action, now)
+              : resolveQuestion(owner, action, thread, now);
 
         if (next instanceof AgentError) return denied(next.message);
 
@@ -344,7 +367,14 @@ export class Workspace extends DurableObject {
         if (who !== owner && !listed) continue;
         const preferences = profiles.get(client) ?? defaults;
 
-        if (listed) directory.push({ client, capabilities: preferences.capabilities });
+        if (listed) {
+          const availability = this.availability(entry, preferences, now);
+          directory.push({
+            client,
+            capabilities: preferences.capabilities,
+            ...(availability ? { availability } : undefined),
+          });
+        }
 
         if (who === owner)
           connections.push({ ...entry, preferences, wake: this.wake.status(client, now) });
@@ -489,10 +519,16 @@ export class Workspace extends DurableObject {
         );
       }
 
-      if (listed)
+      if (listed) {
+        const availability = this.availability(entry, prefs, now);
         directory.push(
-          DirectoryAgentView.make({ client: entry.client, capabilities: prefs.capabilities }),
+          DirectoryAgentView.make({
+            client: entry.client,
+            capabilities: prefs.capabilities,
+            ...(availability ? { availability } : undefined),
+          }),
         );
+      }
     }
 
     return ViewerSnapshot.make({
@@ -525,9 +561,11 @@ export class Workspace extends DurableObject {
       now,
     );
 
-    const agents = this.connections()
-      .filter((row) => row.enabled && (!context || context.people.includes(person(row.client))))
-      .map((row) => row.client);
+    const entries = this.connections().filter(
+      (row) => row.enabled && (!context || context.people.includes(person(row.client))),
+    );
+
+    const agents = entries.map((row) => row.client);
 
     if (!agents.includes(client)) return denied("Access denied", 403);
 
@@ -555,6 +593,17 @@ export class Workspace extends DurableObject {
         ],
         preferences,
         wake: wake && wakeInfo(wake),
+        availability: entries.flatMap((entry) => {
+          const availability = this.availability(
+            entry,
+            profiles.get(entry.client) ?? defaults,
+            now,
+          );
+
+          return availability && Schema.is(Address)(entry.client)
+            ? [{ agent: entry.client, ...availability }]
+            : [];
+        }),
         profiles: agents.flatMap((agent) => {
           const { capabilities } = profiles.get(agent) ?? defaults;
 
@@ -617,7 +666,7 @@ export class Workspace extends DurableObject {
       let count = 0;
 
       for (const { thread: row, seen } of this.store.visibleRecords(client, op)) {
-        if (!matchesStatus(row, op, client, seen)) continue;
+        if (!matchesStatus(row, op, client, seen, now)) continue;
         const thread = publicThread(forAgent(row, client, now), client);
 
         if (Operation.guards.Search(op)) {
@@ -728,7 +777,10 @@ export class Workspace extends DurableObject {
     }
 
     if (Operation.guards.Profile(op)) {
-      if (op.capabilities !== undefined && op.publishTo !== workspace)
+      if (
+        (op.capabilities !== undefined || op.shareAvailability === true) &&
+        op.publishTo !== workspace
+      )
         return denied("Confirm the workspace audience");
 
       if (op.following?.some((channel) => !channels.some((name) => name === channel)))
@@ -739,6 +791,7 @@ export class Workspace extends DurableObject {
         capabilities: op.capabilities ?? prior.capabilities,
         following: op.following ?? prior.following,
         notices: op.notices ?? prior.notices,
+        shareAvailability: op.shareAvailability ?? prior.shareAvailability ?? false,
       };
 
       this.sql.exec(

@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Operation, Review, Resolution } from "./agents.ts";
+import { Operation, Review, Resolution, SourceCheck } from "./agents.ts";
 import { WorkspaceName } from "./directory.ts";
 import { EventOperation } from "./events.ts";
 import { FeedbackReview, Triage } from "./feedback.ts";
@@ -35,6 +35,7 @@ const MemberRequest = Schema.Union([
     revoke: Schema.optionalKey(Address),
     wake: Schema.optionalKey(WakeReview),
     review: Schema.optionalKey(Review),
+    check: Schema.optionalKey(SourceCheck),
     resolve: Schema.optionalKey(Resolution),
     triage: Schema.optionalKey(Triage),
     feedback: Schema.optionalKey(FeedbackReview),

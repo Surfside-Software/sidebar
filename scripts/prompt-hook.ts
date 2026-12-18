@@ -13,8 +13,14 @@ export function promptHook(check: Effect.Effect<string, AgentError>) {
     Effect.map((notices) => {
       if (!notices.length) return;
 
+      const labels = {
+        escalation: "Still unanswered — consider following up",
+        reminder: "Reminder about an unanswered question",
+      };
+
       const lines = notices.map(
-        ({ kind, channel, id }) => kind + " in #" + channel + " (" + id + ")",
+        ({ kind, channel, id, followUp }) =>
+          (followUp ? labels[followUp] : kind) + " in #" + channel + " (" + id + ")",
       );
 
       const additionalContext = [

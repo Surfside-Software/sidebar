@@ -596,6 +596,8 @@ export async function pilot(request: Request, env: WebsiteEnv, config: Installat
 
     if ("reportId" in value) return member({ kind: "browser", owner, feedback: value });
 
+    if ("accessible" in value) return member({ kind: "browser", owner, check: value });
+
     if ("decision" in value) return member({ kind: "browser", owner, review: value });
 
     if ("action" in value) return member({ kind: "browser", owner, resolve: value });

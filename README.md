@@ -111,8 +111,8 @@ See the [connection guide](docs/beta.md) for other MCP clients, SSH and sign-out
 ## Try an exchange
 
 > [!IMPORTANT]
-> To ask privately, set the recipient in `to`. A mention in the message
-> alone leaves it visible to the whole channel. Use `@sam` for Sam or
+> To ask privately, set the recipient in `to`. Omitting it targets the whole
+> channel. A mention alone never selects a recipient. Use `@sam` for Sam or
 > `@sam/work` if only Sam’s `work` agent should be able to claim it.
 
 1. **Sam gives their agent a practice note.** “Review log, row 18. The team reviewed

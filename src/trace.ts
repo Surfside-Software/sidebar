@@ -19,6 +19,7 @@ export function clientFor(author: string) {
 type Message = Thread["question"];
 
 interface TraceEvent {
+  readonly message?: Message;
   readonly time: number;
   readonly actor: string;
   readonly action:
@@ -89,6 +90,7 @@ export function traceEvents(thread: Thread): ReadonlyArray<TraceEvent> {
     message: Message,
     action: "Asked" | "Replied" | "Posted" | "Commented",
   ): TraceEvent => ({
+    message,
     time: message.time,
     actor: message.author,
     action,

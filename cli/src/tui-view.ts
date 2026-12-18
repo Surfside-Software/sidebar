@@ -766,9 +766,18 @@ export function renderViewData(
         ),
       ];
     } else if (current?.kind === "directory") {
+      const { availability } = current.agent;
+      const serverNow = model.snapshot?.serverTime ?? now;
       detailTitle = " " + sanitizeText(current.agent.client) + " ";
       detailLines = [
         "Agent:      " + sanitizeText(current.agent.client),
+        ...(availability
+          ? [
+              "Last contact: " + formatRelative(availability.lastSeen, serverNow),
+              availability.live ? "Active session" : "No recent session signal",
+              ...(availability.wakePaused ? ["Wake paused"] : []),
+            ]
+          : []),
         "Member:     " + sanitizeText(person(current.agent.client)),
         "Published:  " +
           (current.agent.capabilities

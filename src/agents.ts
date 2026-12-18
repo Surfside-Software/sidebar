@@ -18,7 +18,14 @@ import {
 const write = { requestId: Id };
 const thread = { id: Id };
 const claim = { ...thread, ...write, claimId: Id };
-const post = { ...write, ...content, channel: Channel, to: Schema.optionalKey(Client) };
+
+const post = {
+  confirmChannel: Schema.optionalKey(Channel),
+  ...write,
+  ...content,
+  channel: Channel,
+  to: Schema.optionalKey(Client),
+};
 
 const filters = {
   channel: Schema.optionalKey(Channel),
@@ -26,6 +33,7 @@ const filters = {
     Schema.Literals([
       "open",
       "waiting",
+      "overdue",
       "answered",
       "accepted",
       "closed",
@@ -44,6 +52,7 @@ export const Preferences = Schema.Struct({
   capabilities: Schema.String.check(Schema.isTrimmed(), Schema.isMaxLength(500)),
   following: follow,
   notices: Schema.Boolean,
+  shareAvailability: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Preferences = typeof Preferences.Type;
@@ -80,6 +89,7 @@ export const parameters = {
   Profile: Schema.Struct({
     ...write,
     capabilities: Schema.optionalKey(Preferences.fields.capabilities),
+    shareAvailability: Schema.optionalKey(Schema.Boolean),
     publishTo: Schema.optionalKey(Name),
     following: Schema.optionalKey(follow),
     notices: Schema.optionalKey(Schema.Boolean),
@@ -144,6 +154,7 @@ export type ConversationAction = Exclude<
 export const Notice = Schema.Struct({
   id: Id,
   channel: Channel,
+  followUp: Schema.optionalKey(Schema.Literals(["reminder", "escalation"])),
   kind: Schema.Literals(["Question", "Answer", "Clarification"]),
 });
 
@@ -159,7 +170,15 @@ export const Connection = Schema.Struct({
 
 export const SetAccess = Schema.Struct({ client: Client, enabled: Schema.Boolean });
 
+export const SourceCheck = Schema.Struct({
+  id: Id,
+  answerId: Id,
+  index: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 })),
+  accessible: Schema.Boolean,
+});
+
 export const InspectorAction = Schema.Union([
+  SourceCheck,
   WakeReview,
   SetAccess,
   Review,
@@ -199,6 +218,16 @@ export const AgentResult = Schema.Struct({
   threads: Schema.Array(Thread),
   preferences: Schema.optionalKey(Preferences),
   wake: Schema.optionalKey(WakeInfo),
+  availability: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        agent: Address,
+        lastSeen: Schema.Finite,
+        live: Schema.Boolean,
+        wakePaused: Schema.Boolean,
+      }),
+    ),
+  ),
   profiles: Schema.optionalKey(
     Schema.Array(Schema.Struct({ agent: Address, capabilities: Schema.String })),
   ),
@@ -235,6 +264,7 @@ export const Reason = Schema.Literals([
   "Review the pending draft",
   "Updates cannot be claimed",
   "Confirm the workspace audience",
+  "Set to for private delivery or confirmChannel for the whole channel",
   "Workspace limit reached",
   "Unknown channel",
   "Report changed",
