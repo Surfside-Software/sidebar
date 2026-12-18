@@ -156,13 +156,15 @@ function tools(h: H, model: Model) {
                 Schema.is(Filter)(value) ? Msg.PickedFilter({ filter: value }) : undefined,
               )
               .children(
-                filters.map((filter) =>
-                  h.option
-                    .key(filter)
-                    .attr("value", filter)
-                    .selected(model.filter === filter)
-                    .children(filter === "All" ? "All statuses" : filter),
-                ),
+                filters
+                  .filter((filter) => pilot || filter !== "Overdue")
+                  .map((filter) =>
+                    h.option
+                      .key(filter)
+                      .attr("value", filter)
+                      .selected(model.filter === filter)
+                      .children(filter === "All" ? "All statuses" : filter),
+                  ),
               ),
             icon(h, "chevron"),
           ),
@@ -301,19 +303,21 @@ function waterfall(h: H, start: number, intervals: ReadonlyArray<Interval>) {
 interface AnswerContext {
   readonly thread: Thread;
   readonly answer: Message;
-  readonly owner: Model["owner"];
+  readonly model: Pick<Model, "owner" | "saving">;
 }
 
 function accessCheck(h: H, context: AnswerContext, index: number) {
-  const { answer, thread, owner } = context;
+  const { answer, thread, model } = context;
   const answerId = answer.id;
   const checked = answer.sourceChecks?.find((item) => item.index === index);
 
+  if (!model.owner || !answerId) return null;
+  const current = !thread.replies.some((reply) => reply.corrects === answerId);
+
+  if (!current && !checked) return null;
+
   const canCheck =
-    owner &&
-    owner === thread.question.author.split("/")[0] &&
-    answerId &&
-    !thread.replies.some((reply) => reply.corrects === answerId);
+    current && !thread.closed && model.owner === thread.question.author.split("/")[0];
 
   return h.div.class("note").children(
     checked
@@ -322,13 +326,12 @@ function accessCheck(h: H, context: AnswerContext, index: number) {
         : "Asker reported no access"
       : "Access unconfirmed",
     canCheck &&
-      answerId &&
       h.div.class("actions").children(
         h.span("Share with this thread"),
         [true, false].map((accessible) =>
           Button(h, {
             onPress: Msg.Acted({ access: { id: thread.id, answerId, index, accessible } }),
-            props: { disabled: checked?.accessible === accessible },
+            props: { disabled: model.saving || checked?.accessible === accessible },
           })
             .key(String(accessible))
             .children(accessible ? "I can open it" : "I can’t access it"),
@@ -568,7 +571,7 @@ function conversation(h: H, model: Model, thread: Thread) {
         .class("reply")
         .children(
           h.span(thread.accepted ? "Accepted" : first.corrects ? "Correction" : "First reply"),
-          evidence(h, first, { thread, answer: first, owner: model.owner }),
+          evidence(h, first, { thread, answer: first, model }),
         ),
     thread.accepted && h.p.class("note").children("Accepted by " + thread.accepted.by),
     model.owner && reviewControls(h, model, thread),
@@ -599,13 +602,13 @@ function conversation(h: H, model: Model, thread: Thread) {
             h.summary
               .ref(EventSummary.at(String(index)))
               .children(stamp(h, event.time, true), h.span(event.actor), h.span(event.action)),
-            event.action === "Replied" && event.message
-              ? evidence(h, event.message, { thread, answer: event.message, owner: model.owner })
-              : h.div.children(
-                  h.p(event.detail),
-                  source(h, event.source),
-                  event.additionalSources?.map((item) => source(h, item)),
-                ),
+            event.message
+              ? evidence(
+                  h,
+                  event.message,
+                  event.action === "Replied" ? { thread, answer: event.message, model } : undefined,
+                )
+              : h.p(event.detail),
             event.action === "Replied" &&
               model.owner &&
               !thread.closed &&
@@ -772,7 +775,6 @@ function responder(h: H, agent: string, status: WakeStatus) {
   );
 }
 
-/** Saved notice and profile settings, stated as facts rather than availability. */
 function preferences(h: H, settings: Model["connections"][number]["preferences"]) {
   if (!settings) return null;
   const { notices, following, capabilities } = settings;

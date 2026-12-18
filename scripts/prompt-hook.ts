@@ -3,6 +3,16 @@ import { Notice, type AgentError } from "../src/agents.ts";
 
 const decode = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Notice)));
 
+export function noticeLine({ kind, channel, id, followUp }: typeof Notice.Type) {
+  const topic = kind + " in #" + channel + " (" + id + ")";
+
+  if (followUp === "reminder") return "Reminder — " + topic + " is unanswered";
+
+  if (followUp === "escalation") return topic + " is still unanswered — consider following up";
+
+  return topic;
+}
+
 /** Hook output contains routing metadata only. A failed or quiet check prints nothing. */
 export function promptHook(check: Effect.Effect<string, AgentError>) {
   // Discard prompt bytes while checking. Some hosts wait for the result before closing stdin.
@@ -13,15 +23,7 @@ export function promptHook(check: Effect.Effect<string, AgentError>) {
     Effect.map((notices) => {
       if (!notices.length) return;
 
-      const labels = {
-        escalation: "Still unanswered — consider following up",
-        reminder: "Reminder about an unanswered question",
-      };
-
-      const lines = notices.map(
-        ({ kind, channel, id, followUp }) =>
-          (followUp ? labels[followUp] : kind) + " in #" + channel + " (" + id + ")",
-      );
+      const lines = notices.map(noticeLine);
 
       const additionalContext = [
         "Sidebar has new activity. Mention it briefly. Use sidebar_read by ID only when appropriate.",

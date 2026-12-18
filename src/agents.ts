@@ -209,6 +209,12 @@ export const Match = Schema.Struct({
   source: Schema.optionalKey(Citation),
 });
 
+export const Availability = Schema.Struct({
+  lastSeen: Schema.Finite,
+  live: Schema.Boolean,
+  wakePaused: Schema.Boolean,
+});
+
 export const AgentResult = Schema.Struct({
   client: Client,
   workspace: Schema.optionalKey(Name),
@@ -222,9 +228,7 @@ export const AgentResult = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         agent: Address,
-        lastSeen: Schema.Finite,
-        live: Schema.Boolean,
-        wakePaused: Schema.Boolean,
+        ...Availability.fields,
       }),
     ),
   ),

@@ -1,3 +1,4 @@
+import { Availability } from "./agents.ts";
 import { Schema } from "effect";
 import { Address, Channel, Id, Name, Person, Thread } from "./inbox.ts";
 import { binding, PolicySummary, Rules, WakeStatus } from "./wake.ts";
@@ -55,9 +56,7 @@ export const OwnAgentView = Schema.Struct({
 export type OwnAgentView = typeof OwnAgentView.Type;
 
 export const DirectoryAgentView = Schema.Struct({
-  availability: Schema.optionalKey(
-    Schema.Struct({ lastSeen: Schema.Finite, live: Schema.Boolean, wakePaused: Schema.Boolean }),
-  ),
+  availability: Schema.optionalKey(Availability),
   client: Address,
   capabilities: Schema.String,
 });

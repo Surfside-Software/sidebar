@@ -426,6 +426,14 @@ test("an owner can triage feedback and approve a private draft only within the s
       },
     };
 
+    expect(
+      await (
+        await samCall({
+          tool: "sidebar_profile",
+          arguments: { requestId: "presence-only", shareAvailability: true },
+        })
+      ).json(),
+    ).toMatchObject({ ok: false, error: "Confirm the workspace audience" });
     expect(await (await samCall(profile)).json()).toMatchObject({
       ok: false,
       error: "Confirm the workspace audience",

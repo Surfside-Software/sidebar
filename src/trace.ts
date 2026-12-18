@@ -31,9 +31,7 @@ interface TraceEvent {
     | "Delivery failed"
     | "Closed"
     | "Reopened";
-  readonly additionalSources?: Message["additionalSources"];
   readonly detail: string;
-  readonly source?: Message["source"];
 }
 
 /** Overlay synthetic routing on known seed IDs only, including existing local stores. */
@@ -95,8 +93,6 @@ export function traceEvents(thread: Thread): ReadonlyArray<TraceEvent> {
     actor: message.author,
     action,
     detail: message.body,
-    source: message.source,
-    additionalSources: message.additionalSources,
   });
 
   return [

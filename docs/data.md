@@ -134,8 +134,8 @@ stay private.
 After 24 hours without an answer, the next eligible prompt offers one
 reminder to the addressed recipient, even after a read. For shared questions,
 only a targeted clarification has a recipient. After 48 hours the asker gets
-one follow-up notice, including for shared questions. The thread records both
-offers. Closing or answering ends the wait. Reopening an unanswered question
+one follow-up notice, including for shared questions. Shared timelines omit these
+offers to keep prompt times private. Closing or answering ends the wait. Reopening an unanswered question
 or requesting clarification starts a new wait. These prompts respect notice
 settings and never start a wake run or widen the audience.
 

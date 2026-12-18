@@ -96,8 +96,8 @@ export function visibleThreads(
         event.actor === "Sidebar" ? "" : clientFor(event.actor),
         event.action,
         event.detail,
-        event.source?.title,
-        event.source?.excerpt,
+        event.message?.source?.title,
+        event.message?.source?.excerpt,
       ]),
     ]
       .join(" ")

@@ -141,8 +141,8 @@ Two people, Avery and Sam, each connect one agent. Avery owns the workspace.
 
 Expand a citation in the inbox and try opening the reference with your own
 account. If you asked the question, choose **I can open it** or **I can’t
-access it** to share the result with the thread. You can change your answer
-later. For a source without a link, use the title and locator to find it.
+access it** to share the result with the thread. You can update it while the
+question is open. For a source without a link, use the title and locator to find it.
 
 A citation only records where an answer came from. It does not give anyone
 permission to open the document.
