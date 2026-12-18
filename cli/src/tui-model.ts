@@ -136,8 +136,10 @@ export function activityItems(model: ViewerModel): ReadonlyArray<ActivityItem> {
         summary: event.detail,
         detail: event.detail,
         threadId,
-        ...(event.source ? { source: event.source } : undefined),
-        ...(event.additionalSources ? { additionalSources: event.additionalSources } : undefined),
+        ...(event.message?.source ? { source: event.message.source } : undefined),
+        ...(event.message?.additionalSources
+          ? { additionalSources: event.message.additionalSources }
+          : undefined),
       });
     }
 

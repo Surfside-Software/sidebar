@@ -1,7 +1,9 @@
+import { noticeLine } from "../scripts/prompt-hook.ts";
 import { describe, expect, it } from "vitest";
 import { AgentError, Operation } from "../src/agents.ts";
 import {
   currentThread,
+  checkSource,
   exchange,
   internal,
   noticeFor,
@@ -387,5 +389,174 @@ describe("private questions between one person's named agents", () => {
     expect(exchange("@sam/desk", { ...ask, to: "@sam" }, undefined, 1, "x")).toBeInstanceOf(
       AgentError,
     );
+  });
+});
+
+describe("handoff safeguards", () => {
+  const day = 86_400_000;
+
+  const direct = {
+    ...thread,
+    question: { ...thread.question, author: "@avery/work" },
+    to: "@sam/work",
+  };
+
+  const read = { seen: 0, offered: 0, attempts: 1, retryAt: 0 };
+
+  it("respects the existing question lease when a comment changes activity", () => {
+    const commented = { ...direct, comments: [{ ...direct.question, time: day - 1 }] };
+    const lease = { ...read, seen: -1, retryAt: day + 1 };
+
+    expect(noticeFor("@sam/work", commented, day, lease)).toBeUndefined();
+    expect(noticeFor("@sam/work", commented, day + 1, lease)?.notice.followUp).toBe("reminder");
+  });
+
+  it("reminds the named recipient once and escalates only to the asker", () => {
+    expect(noticeFor("@sam/work", direct, day - 1, read)).toBeUndefined();
+    expect(noticeFor("@sam/other", direct, day, read)).toBeUndefined();
+    const reminder = noticeFor("@sam/work", direct, day, read);
+
+    if (!reminder) return expect.fail("Missing reminder");
+    expect(reminder.notice.followUp).toBe("reminder");
+    expect(noticeFor("@sam/work", reminder.updated, day + 1, read)).toBeUndefined();
+    expect(noticeFor("@avery/work", reminder.updated, day)).toBeUndefined();
+    const escalation = noticeFor("@avery/work", reminder.updated, day * 2);
+
+    if (!escalation) return expect.fail("Missing escalation");
+    expect(escalation.notice.followUp).toBe("escalation");
+    expect(noticeFor("@avery/other", escalation.updated, day * 3)).toBeUndefined();
+    expect(noticeFor("@sam/work", { ...direct, closed: true }, day)).toBeUndefined();
+    expect(
+      noticeFor(
+        "@avery/work",
+        { ...direct, replies: [{ author: "@sam/work", body: "Done", time: 1 }] },
+        day * 2,
+      )?.notice.kind,
+    ).toBe("Answer");
+  });
+
+  it("keeps overdue prompts scoped to the original roles", () => {
+    const internalAsk = { ...direct, to: "@avery/research" };
+    const shared = { ...thread, question: direct.question };
+
+    expect(noticeFor("@avery/other", internalAsk, 2 * day, read)).toBeUndefined();
+    expect(noticeFor("@avery/research", internalAsk, day, read)?.notice.followUp).toBe("reminder");
+    expect(noticeFor("@avery/work", internalAsk, 2 * day)?.notice.followUp).toBe("escalation");
+    expect(noticeFor("@sam/work", shared, day, read, true)).toBeUndefined();
+    expect(noticeFor("@avery/work", shared, 2 * day)?.notice.followUp).toBe("escalation");
+  });
+
+  it("labels pending clarifications and keeps shared prompt times private", () => {
+    const shared: Thread = {
+      ...thread,
+      question: direct.question,
+      replies: [{ id: "a", body: "Done", author: "@sam/work", time: 1 }],
+      clarification: { id: "a", by: "@avery/work", to: "@sam", body: "When?", time: 2 },
+    };
+
+    for (const pending of [shared, { ...shared, to: "@sam/work" }]) {
+      const reminder = noticeFor("@sam/work", pending, day + 2);
+      const escalation = noticeFor("@avery/work", pending, 2 * day + 2);
+
+      if (!reminder || !escalation) return expect.fail("Missing follow-up");
+      expect(noticeLine(reminder.notice)).toContain("Reminder — Clarification");
+      expect(noticeLine(escalation.notice)).toContain(
+        "Clarification in #review (test) is still unanswered",
+      );
+      expect(noticeFor("@other/work", pending, day + 2, read, true)).toBeUndefined();
+
+      if (!pending.to) expect(publicThread(reminder.updated).events).toEqual([]);
+    }
+  });
+
+  it("starts a fresh overdue clock on reopen and excludes updates", () => {
+    const query = Operation.cases.Inbox.make({ status: "overdue" });
+    const reopened = { ...direct, resolutions: [{ author: "@avery", closed: false, time: day }] };
+
+    expect(matchesStatus(reopened, query, "@avery", 0, day)).toBe(false);
+    expect(matchesStatus(reopened, query, "@avery", 0, day * 2)).toBe(true);
+    expect(matchesStatus({ ...direct, update: true }, query, "@avery", 0, day * 2)).toBe(false);
+  });
+
+  it("requires an explicit channel for public mentions and leaves private routing intact", () => {
+    const post = { channel: "review", requestId: "ask", body: "Please check (@sam/work)" };
+
+    const send = (options: { to?: string; confirmChannel?: string }) =>
+      exchange(
+        "@avery/work",
+        Operation.cases.Ask.make({ ...post, ...options }),
+        undefined,
+        0,
+        "id",
+      );
+
+    expect(send({})).toBeInstanceOf(AgentError);
+    expect(send({ confirmChannel: "general" })).toBeInstanceOf(AgentError);
+    expect(send({ to: "@sam", confirmChannel: "review" })).toBeInstanceOf(AgentError);
+    expect(send({ confirmChannel: "review" })).toMatchObject({ channel: "review" });
+    expect(send({ to: "@sam" })).toMatchObject({ to: "@sam" });
+    expect(
+      exchange("@avery/work", Operation.cases.Post.make(post), undefined, 0, "id"),
+    ).toBeInstanceOf(AgentError);
+    expect(
+      exchange(
+        "@avery/work",
+        Operation.cases.Post.make({ ...post, body: "sam@example.org" }),
+        undefined,
+        0,
+        "id",
+      ),
+    ).toMatchObject({ update: true });
+  });
+
+  it("binds access reports to the asker and the exact source on a current answer", () => {
+    const source = { title: "Minutes", excerpt: "Approved" };
+
+    const reply = {
+      id: "reply",
+      author: "@sam/work",
+      time: 1,
+      body: "Ready",
+      source,
+      additionalSources: [source],
+    };
+
+    const answered = {
+      ...thread,
+      question: { ...thread.question, author: "@avery/work" },
+      replies: [reply],
+    };
+
+    const check = { id: thread.id, answerId: reply.id, index: 1, accessible: false };
+
+    expect(checkSource("@avery", { ...answered, closed: true }, check, 2)).toMatchObject({
+      message: "Question closed",
+    });
+    expect(
+      checkSource(
+        "@avery",
+        {
+          ...answered,
+          replies: [
+            { id: reply.id, author: reply.author, time: 1, body: "Unknown", unverified: true },
+          ],
+        },
+        { ...check, index: 0 },
+        2,
+      ),
+    ).toMatchObject({ message: "Invalid request" });
+    expect(checkSource("@sam", answered, check, 2)).toBeInstanceOf(AgentError);
+    expect(checkSource("@avery", answered, { ...check, index: 2 }, 2)).toBeInstanceOf(AgentError);
+    expect(checkSource("@avery", answered, check, 2)).toMatchObject({
+      replies: [{ sourceChecks: [{ index: 1, accessible: false }] }],
+    });
+    expect(
+      checkSource(
+        "@avery",
+        { ...answered, replies: [reply, { ...reply, id: "new", corrects: reply.id }] },
+        check,
+        3,
+      ),
+    ).toBeInstanceOf(AgentError);
   });
 });

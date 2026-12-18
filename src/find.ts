@@ -1,11 +1,17 @@
 import { type Match, type Operation } from "./agents.ts";
 import { activity, internal, party, person } from "./exchange.ts";
-import type { Message, Thread } from "./inbox.ts";
+import { overdue, type Message, type Thread } from "./inbox.ts";
 
 type Query = Extract<Operation, { _tag: "Search" | "Inbox" }>;
 
 /** Only run this on visible, projected threads, before pagination. */
-export function matchesStatus(thread: Thread, query: Query, client: string, seen: number) {
+export function matchesStatus(
+  thread: Thread,
+  query: Query,
+  client: string,
+  seen: number,
+  now = Date.now(),
+) {
   if (query.channel && query.channel !== thread.channel) return false;
   const owner = party(thread, client);
   const mine = party(thread, thread.question.author) === owner;
@@ -13,6 +19,8 @@ export function matchesStatus(thread: Thread, query: Query, client: string, seen
   switch (query.status) {
     case "open":
       return !thread.closed && !thread.update;
+    case "overdue":
+      return overdue(thread, now);
     case "waiting":
       return !thread.update && !thread.closed && (!thread.replies.length || !!thread.clarification);
     case "answered":

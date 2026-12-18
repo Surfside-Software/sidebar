@@ -19,6 +19,7 @@ export function clientFor(author: string) {
 type Message = Thread["question"];
 
 interface TraceEvent {
+  readonly message?: Message;
   readonly time: number;
   readonly actor: string;
   readonly action:
@@ -30,9 +31,7 @@ interface TraceEvent {
     | "Delivery failed"
     | "Closed"
     | "Reopened";
-  readonly additionalSources?: Message["additionalSources"];
   readonly detail: string;
-  readonly source?: Message["source"];
 }
 
 /** Overlay synthetic routing on known seed IDs only, including existing local stores. */
@@ -89,12 +88,11 @@ export function traceEvents(thread: Thread): ReadonlyArray<TraceEvent> {
     message: Message,
     action: "Asked" | "Replied" | "Posted" | "Commented",
   ): TraceEvent => ({
+    message,
     time: message.time,
     actor: message.author,
     action,
     detail: message.body,
-    source: message.source,
-    additionalSources: message.additionalSources,
   });
 
   return [

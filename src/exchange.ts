@@ -5,9 +5,10 @@ import {
   type Reason,
   type ConversationAction,
   type Resolution,
+  type SourceCheck,
   type Review,
 } from "./agents.ts";
-import type { Client, Message, Thread } from "./inbox.ts";
+import { reminderDelay, waitingSince, type Client, type Message, type Thread } from "./inbox.ts";
 
 const rejected = (message: typeof Reason.Type) => new AgentError({ message });
 
@@ -130,6 +131,44 @@ export function noticeFor(
   const broadcast = !thread.to && !asking && following;
 
   const clarification = thread.clarification?.to === owner;
+  // Another person's contribution doesn't generate a new question for channel followers.
+  const offered = asking || clarification ? version : 0;
+
+  if (progress?.offered === offered && time < progress.retryAt) return;
+
+  const since = waitingSince(thread);
+  const recipient = thread.to ? addressedTo(thread.to, client) : clarification;
+  const followUp = asking ? "escalation" : "reminder";
+
+  if (
+    since !== undefined &&
+    (asking || recipient) &&
+    time - since >= reminderDelay * (asking ? 2 : 1) &&
+    !thread.events?.some((event) => event.followUp === followUp && event.time >= since)
+  ) {
+    const notice: Notice = {
+      id: thread.id,
+      channel: thread.channel,
+      kind: thread.clarification ? "Clarification" : "Question",
+      followUp,
+    };
+
+    return {
+      notice,
+      offered,
+      attempts: 4,
+      retryAt: time + 3_600_000,
+      updated: append(thread, {
+        time,
+        actor: "Sidebar",
+        action: "Notified",
+        followUp,
+        detail: asking
+          ? "Unanswered question flagged for the asker."
+          : "Reminder offered to the recipient.",
+      }),
+    };
+  }
 
   if (asking) {
     if (!answer || party(thread, answer.author) === owner) return;
@@ -143,14 +182,7 @@ export function noticeFor(
       return;
   }
 
-  // Another person's contribution doesn't generate a new question for channel followers.
-  const offered = asking || clarification ? version : 0;
-
-  if (
-    progress &&
-    (progress.seen >= offered || (progress.offered === offered && time < progress.retryAt))
-  )
-    return;
+  if (progress && progress.seen >= offered) return;
 
   const attempts = progress?.offered === offered ? progress.attempts + 1 : 1;
   const retryAt = time + Math.min(3_600_000, 60_000 * 4 ** Math.min(3, attempts - 1));
@@ -182,6 +214,9 @@ export function noticeFor(
 /** A public projection never includes another person's draft or a reusable claim handle. */
 export function publicThread(thread: Thread, viewer?: Client, includeClaim = false): Thread {
   const { claim, claims, ...base } = thread;
+
+  // Keep prompt times out of shared timelines.
+  if (!thread.to && base.events) base.events = base.events.filter((event) => !event.followUp);
 
   const project = (slot: NonNullable<Thread["claim"]>) => {
     const { draft, id, ...publicSlot } = slot;
@@ -261,6 +296,34 @@ export function reviewDraft(
   });
 
   return contribute(approved, { ...draft, approvedBy: viewer, time });
+}
+
+/** Only the signed-in asker can report access, independently of accepting the answer. */
+export function checkSource(
+  owner: string,
+  thread: Thread,
+  check: typeof SourceCheck.Type,
+  time: number,
+) {
+  if (owner !== person(thread.question.author)) return rejected("Access denied");
+
+  if (thread.closed) return rejected("Question closed");
+  const reply = thread.replies.find((item) => item.id === check.answerId);
+
+  if (!reply || thread.replies.some((item) => item.corrects === check.answerId))
+    return rejected("Unknown answer");
+  const { index, accessible } = check;
+
+  if (!(index === 0 ? reply.source : reply.additionalSources?.[index - 1]))
+    return rejected("Invalid request");
+  const other = reply.sourceChecks?.filter((item) => item.index !== index) ?? [];
+
+  return {
+    ...thread,
+    replies: thread.replies.map((item) =>
+      item === reply ? { ...item, sourceChecks: [...other, { index, accessible, time }] } : item,
+    ),
+  };
 }
 
 /** Resolving a question belongs to the asker's person. Record exactly who acted. */
@@ -343,6 +406,12 @@ export function exchange(
 
   if (Operation.guards.Ask(operation) || Operation.guards.Post(operation)) {
     const { channel, to } = operation;
+
+    if (operation.confirmChannel !== undefined && (to || operation.confirmChannel !== channel))
+      return rejected("Invalid request");
+
+    if (!to && !operation.confirmChannel && /(?:^|[^\p{L}\p{N}_])@[a-z]/iu.test(operation.body))
+      return rejected("Set to for private delivery or confirmChannel for the whole channel");
 
     // A person can route a question between two of their own named agents, never to itself.
     if (

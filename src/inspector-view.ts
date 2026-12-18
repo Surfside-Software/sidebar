@@ -4,7 +4,7 @@ import { Button } from "effect/ui/kit";
 import type { WakeStatus } from "./wake.ts";
 import { isSample } from "./sample.ts";
 import { icon } from "./icons.ts";
-import { type Message, channels, Change, type Thread, Channel } from "./inbox.ts";
+import { overdue, type Message, channels, Change, type Thread, Channel } from "./inbox.ts";
 import { Filter, filters, type Model, Msg, Save, visibleThreads } from "./inspector-model.ts";
 import {
   agentClients,
@@ -156,13 +156,15 @@ function tools(h: H, model: Model) {
                 Schema.is(Filter)(value) ? Msg.PickedFilter({ filter: value }) : undefined,
               )
               .children(
-                filters.map((filter) =>
-                  h.option
-                    .key(filter)
-                    .attr("value", filter)
-                    .selected(model.filter === filter)
-                    .children(filter === "All" ? "All statuses" : filter),
-                ),
+                filters
+                  .filter((filter) => pilot || filter !== "Overdue")
+                  .map((filter) =>
+                    h.option
+                      .key(filter)
+                      .attr("value", filter)
+                      .selected(model.filter === filter)
+                      .children(filter === "All" ? "All statuses" : filter),
+                  ),
               ),
             icon(h, "chevron"),
           ),
@@ -211,7 +213,13 @@ function threadList(h: H, model: Model, rows: ReadonlyArray<Thread>, selected: T
             h.span
               .class("outcome")
               .attr("data-failed", String(outcome === "Failed" || review))
-              .children(review ? "Review draft" : outcome),
+              .children(
+                review
+                  ? "Review draft"
+                  : owner && overdue(thread, model.fetchedAt)
+                    ? "Overdue"
+                    : outcome,
+              ),
           );
       }),
     );
@@ -292,7 +300,47 @@ function waterfall(h: H, start: number, intervals: ReadonlyArray<Interval>) {
     );
 }
 
-function source(h: H, citation: Thread["question"]["source"]) {
+interface AnswerContext {
+  readonly thread: Thread;
+  readonly answer: Message;
+  readonly model: Pick<Model, "owner" | "saving">;
+}
+
+function accessCheck(h: H, context: AnswerContext, index: number) {
+  const { answer, thread, model } = context;
+  const answerId = answer.id;
+  const checked = answer.sourceChecks?.find((item) => item.index === index);
+
+  if (!model.owner || !answerId) return null;
+  const current = !thread.replies.some((reply) => reply.corrects === answerId);
+
+  if (!current && !checked) return null;
+
+  const canCheck =
+    current && !thread.closed && model.owner === thread.question.author.split("/")[0];
+
+  return h.div.class("note").children(
+    checked
+      ? checked.accessible
+        ? "Asker confirmed access"
+        : "Asker reported no access"
+      : "Access unconfirmed",
+    canCheck &&
+      h.div.class("actions").children(
+        h.span("Share with this thread"),
+        [true, false].map((accessible) =>
+          Button(h, {
+            onPress: Msg.Acted({ access: { id: thread.id, answerId, index, accessible } }),
+            props: { disabled: model.saving || checked?.accessible === accessible },
+          })
+            .key(String(accessible))
+            .children(accessible ? "I can open it" : "I can’t access it"),
+        ),
+      ),
+  );
+}
+
+function source(h: H, citation: Thread["question"]["source"], context?: AnswerContext, index = 0) {
   return (
     citation &&
     h.details
@@ -306,20 +354,22 @@ function source(h: H, citation: Thread["question"]["source"]) {
             .children(
               [citation.locator, citation.revision, citation.date].filter(Boolean).join(" · "),
             ),
+          !citation.url && h.span.class("note").children("No link provided"),
           citation.url &&
             h.a
               .attrs({ href: citation.url, target: "_blank", rel: "noopener noreferrer" })
               .children("Open reference ↗"),
+          context && accessCheck(h, context, index),
         ),
       )
   );
 }
 
-function evidence(h: H, message: Message) {
+function evidence(h: H, message: Message, context?: AnswerContext) {
   return h.div.children(
     h.p(message.body),
-    source(h, message.source),
-    message.additionalSources?.map((citation) => source(h, citation)),
+    source(h, message.source, context),
+    message.additionalSources?.map((citation, i) => source(h, citation, context, i + 1)),
     message.unverified && h.span.class("note").children("Unverified"),
     message.approvedBy && h.p.class("note").children("Approved by " + message.approvedBy),
   );
@@ -521,7 +571,7 @@ function conversation(h: H, model: Model, thread: Thread) {
         .class("reply")
         .children(
           h.span(thread.accepted ? "Accepted" : first.corrects ? "Correction" : "First reply"),
-          evidence(h, first),
+          evidence(h, first, { thread, answer: first, model }),
         ),
     thread.accepted && h.p.class("note").children("Accepted by " + thread.accepted.by),
     model.owner && reviewControls(h, model, thread),
@@ -552,9 +602,13 @@ function conversation(h: H, model: Model, thread: Thread) {
             h.summary
               .ref(EventSummary.at(String(index)))
               .children(stamp(h, event.time, true), h.span(event.actor), h.span(event.action)),
-            h.p(event.detail),
-            source(h, event.source),
-            event.additionalSources?.map((item) => source(h, item)),
+            event.message
+              ? evidence(
+                  h,
+                  event.message,
+                  event.action === "Replied" ? { thread, answer: event.message, model } : undefined,
+                )
+              : h.p(event.detail),
             event.action === "Replied" &&
               model.owner &&
               !thread.closed &&
@@ -721,7 +775,6 @@ function responder(h: H, agent: string, status: WakeStatus) {
   );
 }
 
-/** Saved notice and profile settings, stated as facts rather than availability. */
 function preferences(h: H, settings: Model["connections"][number]["preferences"]) {
   if (!settings) return null;
   const { notices, following, capabilities } = settings;
@@ -730,6 +783,7 @@ function preferences(h: H, settings: Model["connections"][number]["preferences"]
     .class("prefs")
     .children(
       [
+        settings.shareAvailability ? "Availability shared" : "Availability private",
         notices ? "Prompt notices on" : "Prompt notices off",
         following.length
           ? "Follows " + following.map((channel) => "#" + channel).join(", ")
@@ -909,6 +963,21 @@ function connect(h: H, model: Model) {
     );
 }
 
+function availabilityLabel(h: H, model: Model, address: string) {
+  const status = model.directory?.find((entry) => entry.client === address)?.availability;
+
+  if (!status) return null;
+
+  return h.span
+    .class("note")
+    .children(
+      status.live ? "Active session · " : "",
+      status.wakePaused ? "Wake paused · " : "",
+      "Last contact ",
+      ago(status.lastSeen, model.fetchedAt),
+    );
+}
+
 function people(h: H, model: Model) {
   const rows = peopleOf(model);
   const roster = !!model.people;
@@ -952,6 +1021,7 @@ function people(h: H, model: Model) {
                   row.agents.map((agent) =>
                     h.li.key(agent.address).children(
                       h.code(agent.address),
+                      availabilityLabel(h, model, agent.address),
                       agent.capabilities && h.span.class("note").children(agent.capabilities),
                       askable.includes(agent) &&
                         Button(h, {

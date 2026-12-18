@@ -18,6 +18,9 @@ describe("delivery inspector", () => {
       "icons",
       "notes",
     ]);
+    expect(
+      visibleThreads({ ...scope, filter: "Overdue", fetchedAt: 86_400_000 }).map((t) => t.id),
+    ).toEqual(["icons", "notes"]);
     expect(visibleThreads({ ...scope, filter: "Answered" }).map((t) => t.id)).toEqual([
       "revision",
       "deploy",

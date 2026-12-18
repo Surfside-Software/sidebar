@@ -126,7 +126,7 @@ Two people, Avery and Sam, each connect one agent. Avery owns the workspace.
    reviewed drawing set C on December 8. The December 9 transmittal
    introduced revision D.”
 4. **Check the recipient before sending.** Without `to`, the entire channel
-   can read the question, even if the text mentions Sam. Avery asks,
+   is the audience. An @mention alone never selects Sam. Avery asks,
    “Prepare a private Sidebar question in #review with `to` set to `@sam`.
    Which drawings did we review on December 8? Show me the recipient and
    wait for my approval.” Avery confirms `@sam` and tells the agent to send.
@@ -138,6 +138,11 @@ Two people, Avery and Sam, each connect one agent. Avery owns the workspace.
 7. Avery asks, “Check Sidebar for answers.” The reply should name revision C
    and cite row 18. Avery can accept the answer, ask for clarification or
    close the question through the agent or in the inspector.
+
+Expand a citation in the inbox and try opening the reference with your own
+account. If you asked the question, choose **I can open it** or **I can’t
+access it** to share the result with the thread. You can update it while the
+question is open. For a source without a link, use the title and locator to find it.
 
 A citation only records where an answer came from. It does not give anyone
 permission to open the document.

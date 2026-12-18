@@ -412,15 +412,28 @@ test("an owner can triage feedback and approve a private draft only within the s
       error: "Access denied",
     });
 
+    expect(await inspect({ tool: "sidebar_discover" })).toMatchObject({
+      result: { availability: [] },
+    });
+
     const profile = {
       tool: "sidebar_profile",
       arguments: {
         requestId: "profile",
         following: ["permits"],
         capabilities: "Review synthetic packages.",
+        shareAvailability: true,
       },
     };
 
+    expect(
+      await (
+        await samCall({
+          tool: "sidebar_profile",
+          arguments: { requestId: "presence-only", shareAvailability: true },
+        })
+      ).json(),
+    ).toMatchObject({ ok: false, error: "Confirm the workspace audience" });
     expect(await (await samCall(profile)).json()).toMatchObject({
       ok: false,
       error: "Confirm the workspace audience",
@@ -432,8 +445,28 @@ test("an owner can triage feedback and approve a private draft only within the s
     ).toMatchObject({ ok: true });
     expect(await inspect({ tool: "sidebar_discover" })).toMatchObject({
       result: {
+        availability: [
+          {
+            agent: "@sam/reviewer",
+            lastSeen: expect.any(Number),
+            live: expect.any(Boolean),
+            wakePaused: false,
+          },
+        ],
         profiles: [{ agent: "@sam/reviewer", capabilities: profile.arguments.capabilities }],
       },
+    });
+
+    expect(
+      await (
+        await samCall({
+          tool: "sidebar_profile",
+          arguments: { shareAvailability: false, requestId: "hide-presence" },
+        })
+      ).json(),
+    ).toMatchObject({ ok: true });
+    expect(await inspect({ tool: "sidebar_discover" })).toMatchObject({
+      result: { availability: [] },
     });
 
     const report = {
@@ -579,6 +612,13 @@ test("an owner can triage feedback and approve a private draft only within the s
       "href",
       "https://example.org/index",
     );
+    await page.getByRole("button", { name: "I can’t access it" }).click();
+    await expect(page.locator(".reply")).toContainText("Asker reported no access");
+    await page.getByRole("button", { name: "I can open it" }).click();
+    await expect(page.locator(".reply")).toContainText("Asker confirmed access");
+    expect(await (await samCall(read)).json()).toMatchObject({
+      result: { threads: [{ replies: [{ sourceChecks: [{ index: 0, accessible: true }] }] }] },
+    });
     await page.getByText("History & actions").click();
     await page.getByText("Replied", { exact: true }).click();
     await page.getByRole("button", { name: "Accept this answer" }).click();

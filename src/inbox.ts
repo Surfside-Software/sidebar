@@ -74,6 +74,15 @@ const Message = Schema.Struct({
   time: Schema.Finite,
   corrects: Schema.optionalKey(Id),
   approvedBy: Schema.optionalKey(Person),
+  sourceChecks: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        index: Schema.Int,
+        accessible: Schema.Boolean,
+        time: Schema.Finite,
+      }),
+    ),
+  ),
   unverified: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -114,6 +123,7 @@ export const Thread = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         action: History,
+        followUp: Schema.optionalKey(Schema.Literals(["reminder", "escalation"])),
         actor: Schema.String,
         time: Schema.Finite,
         detail: Schema.String,
@@ -135,6 +145,21 @@ export const Thread = Schema.Struct({
 });
 
 export type Thread = typeof Thread.Type;
+
+/** A clarification or reopening starts a fresh waiting period. */
+export function waitingSince(thread: Thread) {
+  if (thread.closed || thread.update || (thread.replies.length && !thread.clarification)) return;
+
+  return thread.clarification?.time ?? thread.resolutions?.at(-1)?.time ?? thread.question.time;
+}
+
+export const reminderDelay = 24 * 60 * 60 * 1000;
+
+export function overdue(thread: Thread, now: number) {
+  const since = waitingSince(thread);
+
+  return since !== undefined && now - since >= reminderDelay;
+}
 
 /** All mutations on the local demo workspace. */
 export const Change = Schema.TaggedUnion({
