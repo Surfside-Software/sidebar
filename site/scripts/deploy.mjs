@@ -23,7 +23,7 @@ const pkg = Schema.decodeUnknownSync(Schema.fromJsonString(packageFile))(
 
 const auth = settings.authentication;
 
-if (auth === "undecided" || !["none", "private", "accounts"].includes(auth)) {
+if (!["none", "private", "accounts"].includes(auth)) {
   throw new Error(
     "Decide and record authentication in .project-kit/manifest.json before deployment.",
   );

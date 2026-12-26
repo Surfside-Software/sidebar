@@ -29,7 +29,7 @@ export const docs = guides.map(([group, slug, description]) => {
 
 export const entries = () => docs.map(({ slug }) => ({ slug }));
 
-export function documentFor(slug: string) {
+function documentFor(slug: string) {
   return docs.find((doc) => doc.slug === slug) ?? error(404, "Guide not found");
 }
 
