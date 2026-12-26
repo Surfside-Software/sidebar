@@ -18,7 +18,7 @@ const failure = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ messag
 export type Run = (operation: Operation) => Promise<Response>;
 
 /** Exactly the same public operation set and boundary checks for REST and MCP. */
-export async function invoke(run: Run, name: string, args: typeof Parameters.Type = {}) {
+async function invoke(run: Run, name: string, args: typeof Parameters.Type = {}) {
   const definition = definitions.find(({ tool }) => tool.name === name);
 
   if (!definition || "_tag" in args) return { ok: false, error: "Invalid request" } as const;
@@ -42,6 +42,19 @@ export async function invoke(run: Run, name: string, args: typeof Parameters.Typ
   return Option.isSome(data)
     ? ({ ok: true, result: data.value } as const)
     : ({ ok: false, error: "Workspace unavailable" } as const);
+}
+
+/** Both MCP transports return the same text and structured tool result. */
+export async function callTool(run: Run, name: string, args?: typeof Parameters.Type) {
+  const outcome = await invoke(run, name, args);
+
+  if (!outcome.ok)
+    return { isError: true, content: [{ type: "text" as const, text: outcome.error }] };
+
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(outcome.result) }],
+    structuredContent: outcome.result,
+  };
 }
 
 /** One input slot yields one result. No aggregate transaction or implicit replay of siblings. */

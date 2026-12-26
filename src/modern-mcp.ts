@@ -16,7 +16,7 @@ import {
   unsubscribe,
   versionKey,
 } from "./events.ts";
-import { invoke, type Run } from "./operations.ts";
+import { callTool, type Run } from "./operations.ts";
 import { definitions, instructions } from "./tools.ts";
 import { allowedEndpoints, challenge, subscriptionId } from "./webhooks.ts";
 
@@ -215,17 +215,8 @@ export async function modern(request: Request, run: Run, route: Route) {
   if (method === "tools/call") {
     if (!Schema.is(Schema.String)(name) || (args !== undefined && !Schema.is(RecordValue)(args)))
       return invalid();
-    const outcome = await invoke(run, name, args);
 
-    return result(
-      id,
-      outcome.ok
-        ? {
-            content: [{ type: "text", text: JSON.stringify(outcome.result) }],
-            structuredContent: outcome.result,
-          }
-        : { isError: true, content: [{ type: "text", text: outcome.error }] },
-    );
+    return result(id, await callTool(run, name, args));
   }
 
   if (method === "events/list") return result(id, { events: [eventDefinition(!!urls.size)] });

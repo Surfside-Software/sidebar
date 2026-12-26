@@ -31,7 +31,6 @@ const samePortless = (registered: string, uri: string) => {
 
 export const scopes = ["sidebar", "offline_access"];
 
-/** Used by the local migration runner and Worker with the same D1 schema. */
 export function authOptions(
   database: NonNullable<BetterAuthOptions["database"]>,
   origin: string,
