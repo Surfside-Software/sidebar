@@ -73,6 +73,9 @@ for (const stage of ["staging", "production"] as const)
           const html = await policy.text();
           expect(html).toContain("<!-- Draft — pending legal review -->");
           expect(html).toContain("Surfside Software");
+
+          if (path === "/terms")
+            expect(html).toContain('href="https://sidebar.run/docs/data#pilot-limits"');
         }
       }
 

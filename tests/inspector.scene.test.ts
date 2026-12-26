@@ -107,6 +107,72 @@ describe("pilot inspector", () => {
     });
   });
 
+  it("opens the selected approval even when the inbox filters hide it", () => {
+    const other: Thread = {
+      id: "q2",
+      channel: "design",
+      question: { author: "@sam/claude", body: "Where are the icons?", time: now },
+      replies: [],
+      closed: true,
+    };
+
+    scene(
+      {
+        ...base,
+        channels: ["review", "design"],
+        threads: [other, drafted],
+        connections: [agent()],
+      },
+      (s) =>
+        s
+          .type(HtmlLocator.label("Search exchanges"), "icons")
+          .click(button("Filters and tools"))
+          .change(HtmlLocator.label("Channel"), "design")
+          .change(HtmlLocator.label("Status"), "Closed")
+          .expect(button(/icons/))
+          .toHaveAttribute("aria-pressed", "true")
+          .click(button(/^Approvals/))
+          .click(button(/Which revision/))
+          .expect(button(/Which revision/))
+          .toHaveAttribute("aria-pressed", "true")
+          .click(button("Approve and send"))
+          .expectExact(
+            Access.make({ access: { id: drafted.id, draftId: "d1", decision: "approve" } }),
+          )
+          .resolve(Access, Msg.Refreshed({ snapshot: base })),
+    );
+  });
+
+  it("accepts the correction when two replies share an author and timestamp", () => {
+    const reply = { id: "original", author: "@sam/desk", body: "Revision B.", time: now };
+
+    const thread: Thread = {
+      id: "corrected",
+      channel: "review",
+      question: { author: "@avery/codex", body: "Which revision?", time: now - minute },
+      replies: [reply, { ...reply, id: "latest", corrects: reply.id, body: "Revision C." }],
+      closed: false,
+    };
+
+    const snapshot = { ...base, threads: [thread], connections: [agent()] };
+    const accepted = { id: "latest", by: "@avery", time: now + minute };
+
+    scene(snapshot, (s) =>
+      s
+        .given((model) => ({ ...model, eventIndex: 2 }))
+        .click(button("Accept this answer"))
+        .expectExact(
+          Access.make({ access: { id: thread.id, answerId: "latest", action: "accept" } }),
+        )
+        .resolve(
+          Access,
+          Msg.Refreshed({ snapshot: { ...snapshot, threads: [{ ...thread, accepted }] } }),
+        )
+        .expect(button("Accept this answer"))
+        .toBeAbsent(),
+    );
+  });
+
   it("states last contact without implying the agent is online", () => {
     scene({ ...base, connections: [agent()] }, (s) => {
       s.click(button("Agents"));

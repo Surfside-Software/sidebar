@@ -1,10 +1,60 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect, Schema } from "effect";
-import { Change, Thread } from "../../src/inbox.ts";
+import { Change, reminderDelay, Thread } from "../../src/inbox.ts";
 import { connect, promptNotice } from "./client.ts";
 
 const tools = (page: Page) => page.getByRole("button", { name: "Filters and tools" });
 const history = (page: Page) => page.locator(".history > summary");
+
+test("idle refreshes back off while the inspector still updates overdue times", async ({
+  page,
+}) => {
+  const start = Date.UTC(2026, 11, 1);
+  await page.clock.install({ time: start - 10_000 });
+  await page.clock.pauseAt(start);
+
+  const threads = [2500, 5500, 11_500].map((after) =>
+    Thread.make({
+      id: "question-" + after,
+      channel: "review",
+      question: {
+        author: "@sam/desk",
+        body: "Question " + after,
+        time: start - reminderDelay + after,
+      },
+      closed: false,
+      replies: [],
+    }),
+  );
+
+  let requests = 0;
+
+  await page.route("**/api/workspace", async (route) => {
+    requests++;
+    await route.fulfill({
+      json: {
+        owner: "@avery",
+        connections: [{ client: "@avery/desk", enabled: true, lastSeen: start }],
+        threads,
+      },
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.locator(".row")).toHaveCount(3);
+  const overdue = page.locator(".outcome", { hasText: "Overdue" });
+
+  for (const count of [1, 2]) {
+    await page.clock.fastForward(3000);
+    await expect(overdue).toHaveCount(count);
+  }
+
+  // At nine seconds an extra poll would still see only two overdue questions.
+  await page.clock.fastForward(3000);
+  await page.clock.resume();
+  await expect(overdue).toHaveCount(3);
+  expect(requests).toBe(4);
+});
 
 test("inspect first delivery times and follow-up sources, then search an excerpt", async ({
   page,

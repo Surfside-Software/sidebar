@@ -211,7 +211,10 @@ export const updates = Subscription.make(
         }),
       );
 
-      const previous = JSON.stringify(message);
+      const previous = Msg.guards.Refreshed(message)
+        ? JSON.stringify({ ...message.snapshot, fetchedAt: undefined })
+        : "offline";
+
       const delay = previous === state.previous ? Math.min(30000, state.delay * 2) : 3000;
 
       return [message, { previous, delay }] as const;

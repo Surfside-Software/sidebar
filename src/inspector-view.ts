@@ -407,11 +407,7 @@ function reviewControls(h: H, model: Model, thread: Thread) {
   );
 }
 
-function acceptControl(h: H, thread: Thread, time: number, author: string) {
-  const answerId = thread.replies.find(
-    (reply) => reply.author === author && reply.time === time,
-  )?.id;
-
+function acceptControl(h: H, thread: Thread, answerId: string | undefined) {
   if (
     !answerId ||
     thread.accepted?.id === answerId ||
@@ -613,7 +609,7 @@ function conversation(h: H, model: Model, thread: Thread) {
               model.owner &&
               !thread.closed &&
               question.author.split("/")[0] === model.owner &&
-              acceptControl(h, thread, event.time, event.actor),
+              acceptControl(h, thread, event.message?.id),
           ),
       ),
       model.owner &&
