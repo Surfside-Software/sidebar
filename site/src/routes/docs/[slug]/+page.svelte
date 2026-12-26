@@ -146,7 +146,8 @@
     .guide {
       grid-template-columns: minmax(0, 1fr);
       margin: 1rem auto 3rem;
-      max-width: 65ch;
+      /* Match 65ch in Inter. Changing max-width as the font loads breaks scroll anchoring. */
+      max-width: 40.625rem;
       gap: 2rem;
     }
     aside {
