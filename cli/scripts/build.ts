@@ -31,7 +31,7 @@ const compile = { outfile, autoloadDotenv: false, autoloadBunfig: false };
 const result = await Bun.build({
   entrypoints: ["src/cli.ts"],
   define: {
-    // Fix libc at build time so the bundler only needs the matching OpenTUI library.
+    // OpenTUI must select the target's libc even when cross-compiling.
     "process.env.OPENTUI_LIBC": JSON.stringify(target?.includes("musl") ? "musl" : "glibc"),
     "import.meta.env.SIDEBAR_COMPILED": JSON.stringify("native"),
   },
