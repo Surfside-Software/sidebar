@@ -48,6 +48,7 @@ function workspace() {
       !Operation.guards.Ask(operation) &&
       !Operation.guards.Comment(operation) &&
       !Operation.guards.Read(operation) &&
+      !Operation.guards.CancelTask(operation) &&
       !Operation.guards.Resolve(operation) &&
       !Operation.guards.Claim(operation) &&
       !Operation.guards.Draft(operation) &&
@@ -428,11 +429,13 @@ describe("A2A private questions", () => {
       Operation.cases.Ask.make({ requestId: "y", channel: "review", body: "Everyone" }),
     );
 
-    for (const id of [other, shared, "missing"])
-      expect((await call(run, "GetTask", { id })).error).toEqual({
-        code: -32001,
-        message: "Task not found",
-      });
+    for (const id of [other, shared, "missing", "bad id"]) {
+      for (const method of ["GetTask", "CancelTask"])
+        expect((await call(run, method, { id })).error).toEqual({
+          code: -32001,
+          message: "Task not found",
+        });
+    }
   });
 
   it("cancels an unanswered question once and refuses an open task with a reply", async () => {

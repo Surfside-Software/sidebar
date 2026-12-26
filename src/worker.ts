@@ -815,6 +815,13 @@ export class Workspace extends DurableObject {
 
     if (updated instanceof AgentError) return denied(updated.message);
 
+    if (
+      Operation.guards.CancelTask(op) &&
+      updated !== existing &&
+      this.sql.databaseSize >= limits.storage
+    )
+      return denied("Workspace limit reached", 429);
+
     const content = JSON.stringify(updated);
 
     if (content.length > 125000) return denied("Workspace limit reached", 429);
@@ -945,7 +952,8 @@ export class Workspace extends DurableObject {
       if (!client) return denied("Access denied", 401);
       const operation = parseOperation(body);
 
-      if (Option.isNone(operation)) return denied("Invalid request", 400);
+      if (Option.isNone(operation) || Operation.guards.CancelTask(operation.value))
+        return denied("Invalid request", 400);
 
       return this.ctx.storage.transactionSync(() => this.agent(client, operation.value, time));
     }
