@@ -9,7 +9,7 @@ import type { Run } from "./operations.ts";
  * Incoming A2A 1.0 JSON-RPC binding for one named Sidebar agent.
  *
  * Each named agent has its own endpoint. SendMessage asks that agent a private question
- * through `Ask` or adds a follow-up through `Comment`. GetTask and CancelTask reuse `Read` and `Resolve`.
+ * through `Ask` or adds a follow-up through `Comment`. GetTask acknowledges replies through `Read`.
  * Only replies the recipient released become artifacts. Private drafts never leave the
  * workspace record.
  */
@@ -137,6 +137,8 @@ async function perform(run: Run, operation: Operation) {
   switch (reason.value.message) {
     case "Unknown question":
       return notFound();
+    case "Already answered":
+      return failure(codes.taskNotCancelable, "The task already has a released reply");
     case "Question closed":
       return failure(codes.unsupported, "The task is already finished");
     case "Request ID reused with different input":
@@ -379,23 +381,11 @@ async function send(run: Run, address: string, input: typeof SendParams.Type) {
 }
 
 async function cancel(run: Run, address: string, input: typeof TaskParams.Type) {
-  const thread = await owned(run, address, input.id);
-
-  if (thread instanceof A2AFailure) return thread;
-  const current = state(thread);
-
-  if (current === "TASK_STATE_CANCELED") return task(thread, input.historyLength);
-
-  if (thread.replies.length)
-    return failure(codes.taskNotCancelable, "The task already has a released reply");
+  if (!Schema.is(Id)(input.id)) return notFound();
 
   const result = await perform(
     run,
-    Operation.cases.Resolve.make({
-      id: thread.id,
-      action: "close",
-      requestId: "a2a-cancel-" + (await digest(thread.id)),
-    }),
+    Operation.cases.CancelTask.make({ id: input.id, recipient: address }),
   );
 
   if (result instanceof A2AFailure) return result;

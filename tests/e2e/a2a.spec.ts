@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { Schema } from "effect";
+import { Response as LocalResponse } from "miniflare";
 import { Message, TaskState, type Task } from "@a2a-js/sdk";
 import {
   ClientFactory,
@@ -7,6 +9,10 @@ import {
   JsonRpcTransportFactory,
 } from "@a2a-js/sdk/client";
 import { readGrant } from "../../scripts/grant.ts";
+import { startRuntime } from "../../scripts/runtime.ts";
+import { a2aRpc } from "../../src/a2a.ts";
+import { AgentResult, Operation } from "../../src/agents.ts";
+import type { MemberRequest } from "../../src/member-request.ts";
 import { installation, type Actor } from "./installation.ts";
 
 const secret = "Unreleased draft marker";
@@ -127,6 +133,13 @@ test("official A2A SDK follows a private question through acceptance", async ({ 
     const desk = await pilot.pair("avery", "desk", avery.page);
     const personal = await sdk(avery).createFromUrl(pilot.origin + "/a2a/agents/avery/desk/");
     await expect(personal.getTask({ tenant: "", id: first.id })).rejects.toThrow(/Task not found/);
+    await expect(
+      personal.cancelTask({ tenant: "", id: first.id, metadata: undefined }),
+    ).rejects.toThrow(/Task not found/);
+    const sibling = await sdk(desk).createFromUrl(endpoint + "/");
+    await expect(
+      sibling.cancelTask({ tenant: "", id: first.id, metadata: undefined }),
+    ).rejects.toThrow(/Task not found/);
     const unread = await avery.call("inbox", { status: "unread" });
     expect(unread.threads.map((row) => row.id)).toContain(first.id);
 
@@ -204,8 +217,28 @@ test("official A2A SDK follows a private question through acceptance", async ({ 
       await client.sendMessage(ask(crypto.randomUUID(), "Never mind this one?")),
     );
 
-    const canceled = await client.cancelTask({ tenant: "", id: withdrawn.id, metadata: undefined });
+    const cancel = () => client.cancelTask({ tenant: "", id: withdrawn.id, metadata: undefined });
+    const stored = async () => (await avery.call("read", { id: withdrawn.id })).threads[0];
+    const canceled = await cancel();
     expect(canceled.status?.state).toBe(TaskState.TASK_STATE_CANCELED);
+    expect(await cancel()).toEqual(canceled);
+    expect((await stored())?.resolutions).toMatchObject([{ closed: true }]);
+
+    await avery.call("resolve", {
+      id: withdrawn.id,
+      action: "reopen",
+      requestId: crypto.randomUUID(),
+    });
+    const status = async () => (await client.getTask({ tenant: "", id: withdrawn.id })).status;
+    expect((await status())?.state).toBe(TaskState.TASK_STATE_SUBMITTED);
+    const [again, retryCancel] = await Promise.all([cancel(), cancel()]);
+    expect(again.status?.state).toBe(TaskState.TASK_STATE_CANCELED);
+    expect(retryCancel).toEqual(again);
+    expect(await status()).toEqual(again.status);
+    expect(await stored()).toMatchObject({
+      closed: true,
+      resolutions: [{ closed: true }, { closed: false }, { closed: true }],
+    });
 
     // The default SDK mode blocks until completion, which a person-backed answer cannot honor.
     const blocking = await new ClientFactory(
@@ -220,5 +253,107 @@ test("official A2A SDK follows a private question through acceptance", async ({ 
     await expect(client.getTask({ tenant: "", id: first.id })).rejects.toThrow();
   } finally {
     await pilot.close();
+  }
+});
+
+test("a reply committed just before cancellation stays open and unread", async () => {
+  const origin = "http://127.0.0.1:4173";
+
+  const { local } = await startRuntime({
+    stage: "development",
+    origin,
+    owner: "avery@sidebar.test",
+    handle: "avery",
+    secret: crypto.randomUUID(),
+    keys: "{}",
+    mailbox: { type: "fetcher", handler: () => new LocalResponse(null, { status: 403 }) },
+  });
+
+  try {
+    const spaces = await local.getDurableObjectNamespace("WORKSPACES", "sidebar");
+    const workspace = spaces.getByName("pilot");
+
+    const member = async (input: MemberRequest) => {
+      const context = {
+        space: "pilot",
+        address: input.owner,
+        admin: input.owner === "@avery",
+        people: ["@avery", "@sam"],
+        channels: ["review"],
+        origin,
+      };
+
+      const response = await workspace.fetch("https://workspace.invalid/internal/member", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ context, input }),
+      });
+
+      return new Response(await response.text(), { status: response.status });
+    };
+
+    const asker = { owner: "@avery", clientId: "sender" };
+    const responder = { owner: "@sam", clientId: "research" };
+    const recipient = "@sam/research";
+    expect((await member({ ...asker, kind: "grant", address: "@avery/sender" })).ok).toBe(true);
+    expect((await member({ ...responder, kind: "grant", address: recipient })).ok).toBe(true);
+    const decode = Schema.decodeUnknownSync(Schema.fromJsonString(AgentResult));
+
+    const act = async (actor: typeof asker, operation: Operation) =>
+      decode(await (await member({ ...actor, kind: "agent", operation })).text()).threads[0];
+
+    const asked = await act(
+      asker,
+      Operation.cases.Ask.make({
+        requestId: "ask",
+        channel: "review",
+        body: "Which revision?",
+        to: recipient,
+      }),
+    );
+
+    const id = asked?.id ?? "";
+    const slot = await act(responder, Operation.cases.Claim.make({ id, requestId: "claim" }));
+
+    const request = new Request(origin + "/a2a/agents/sam/research", {
+      method: "POST",
+      headers: { "content-type": "application/json", "a2a-version": "1.0" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "CancelTask", params: { id } }),
+    });
+
+    // Let any preflight read finish, then commit the reply before the write reaches SQLite.
+    const response = await a2aRpc(
+      request,
+      async (operation) => {
+        if (!Operation.guards.Read(operation))
+          await act(
+            responder,
+            Operation.cases.Reply.make({
+              id,
+              claimId: slot?.claim?.id ?? "",
+              requestId: "reply",
+              body: "Revision C.",
+            }),
+          );
+
+        return member({ ...asker, kind: "agent", operation });
+      },
+      recipient,
+    );
+
+    expect(await response.json()).toMatchObject({ error: { code: -32002 } });
+    expect(await act(asker, Operation.cases.Inbox.make({ status: "unread" }))).toMatchObject({
+      id,
+      closed: false,
+      replies: [{ body: "Revision C." }],
+    });
+    const close = Operation.cases.Resolve.make({ id, action: "close", requestId: "close" });
+    const closed = await act(asker, close);
+    expect(closed?.closed).toBe(true);
+    await act(asker, Operation.cases.Resolve.make({ id, action: "reopen", requestId: "reopen" }));
+    expect(await act(asker, close)).toEqual(closed);
+    expect((await act(asker, Operation.cases.Read.make({ id })))?.closed).toBe(false);
+  } finally {
+    await local.dispose();
   }
 });

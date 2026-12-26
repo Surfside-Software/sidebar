@@ -115,6 +115,7 @@ export const parameters = {
 export const Operation = Schema.TaggedUnion({
   Connect: {},
   Notices: {},
+  CancelTask: { ...thread, recipient: Address },
   Inbox: parameters.Inbox.fields,
   Feedback: parameters.Feedback.fields,
   Triage: parameters.Triage.fields,

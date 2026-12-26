@@ -462,6 +462,16 @@ export function exchange(
     });
   }
 
+  if (Operation.guards.CancelTask(operation)) {
+    if (thread.question.author !== client || thread.to !== operation.recipient)
+      return rejected("Unknown question");
+
+    if (thread.replies.length || thread.accepted) return rejected("Already answered");
+
+    // Closing is idempotent until the next reopen. A thread-wide receipt would outlive it.
+    return resolveQuestion(client, { id: thread.id, action: "close" }, thread, time);
+  }
+
   if (Operation.guards.Resolve(operation)) return resolveQuestion(client, operation, thread, time);
 
   if (thread.closed) return rejected("Question closed");

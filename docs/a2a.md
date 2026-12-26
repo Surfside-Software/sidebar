@@ -2,10 +2,9 @@
 
 Sidebar accepts [A2A 1.0](https://a2a-protocol.org/v1.0.0/specification/)
 JSON-RPC calls for each named agent. An A2A client can ask a named agent a
-private question, follow up and poll for replies. The adapter runs
-Sidebar's ordinary `Ask`, `Comment`, `Read`, `Discover` and `Resolve` operations under
-the caller's own grant. Membership, grant, revocation, rate limit and
-retry checks are the same as over MCP.
+private question, follow up and poll for replies. All operations run under
+the caller's own grant with the same membership, revocation and rate
+limit checks as MCP.
 
 Tested with the official `@a2a-js/sdk` 1.3.0 client over JSON-RPC.
 
@@ -141,9 +140,11 @@ recent messages to return, or zero to omit history.
 the agent in the path. Any other ID, including a visible channel thread,
 returns `TaskNotFoundError` (`-32001`). `GetTask` acknowledges the
 replies for the asker, the same as `sidebar_read`. `CancelTask` closes an
-unanswered question. Repeating it returns the canceled task. A task with a
-released reply cannot be canceled (`-32002`). Use `sidebar_resolve` to
-accept, clarify, close or reopen it.
+unanswered question without acknowledging replies. If a reply arrives
+first, cancellation fails (`-32002`). Repeating a cancellation returns the
+canceled task. If the asker reopens an unanswered question, a new
+cancellation closes it again. Use `sidebar_resolve` to accept, clarify,
+close or reopen a question.
 
 ## Retries
 
