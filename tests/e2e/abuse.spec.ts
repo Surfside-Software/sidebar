@@ -120,7 +120,15 @@ async function production(outbox: string) {
   return { local, identity, get, post, requestCode, letters, delivery, getCode, signIn, operator };
 }
 
-const test = base.extend<{ site: Awaited<ReturnType<typeof production>> }>({
+type Site = Awaited<ReturnType<typeof production>>;
+
+const inviteGuest = (site: Site, cookie: string) => async () => {
+  expect(
+    (await site.post("/pilot/settings", { email: guest, handle: "guest" }, cookie)).status,
+  ).toBe(303);
+};
+
+const test = base.extend<{ site: Site }>({
   // oxlint-disable-next-line no-empty-pattern -- Playwright requires destructuring even without fixture dependencies.
   site: async ({}, use) => {
     const outbox = await mkdtemp(resolve(".local/abuse-"));
@@ -178,11 +186,7 @@ test("a block stops a signed-in invitee from accepting an outstanding invitation
   site,
 }) => {
   const cookie = await site.signIn(owner);
-  await site.delivery(async () => {
-    expect(
-      (await site.post("/pilot/settings", { email: guest, handle: "guest" }, cookie)).status,
-    ).toBe(303);
-  });
+  await site.delivery(inviteGuest(site, cookie));
   const recipient = await site.signIn(guest);
   const pending = await (await site.get("/pilot", recipient)).text();
   const issued = pending.match(/name="issued" value="(\d+)"/)?.[1];
@@ -221,11 +225,7 @@ test("exhausting open signup leaves codes available for members and pending invi
   });
   expect(await site.requestCode("next@example.invalid")).toContain("limit was reached");
   const cookie = await site.signIn(owner);
-  await site.delivery(async () => {
-    expect(
-      (await site.post("/pilot/settings", { email: guest, handle: "guest" }, cookie)).status,
-    ).toBe(303);
-  });
+  await site.delivery(inviteGuest(site, cookie));
   await site.signIn(guest);
 });
 
@@ -234,12 +234,7 @@ test("an invitation link suppresses invitations, never sign-in codes, until the 
 }) => {
   const cookie = await site.signIn(owner);
 
-  const invite = async () => {
-    expect(
-      (await site.post("/pilot/settings", { email: guest, handle: "guest" }, cookie)).status,
-    ).toBe(303);
-  };
-
+  const invite = inviteGuest(site, cookie);
   const letter = await site.delivery(invite);
   expect(letter).toContain('Workspace: "pilot"');
   expect(letter).toContain('Inviter: "@avery"');
