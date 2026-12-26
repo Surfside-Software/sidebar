@@ -161,16 +161,37 @@ test.skipIf(process.platform !== "linux")(
       await writeFile(join(home, "systemctl"), manager, {
         mode: 0o700,
       });
-      expect(run("codex").out).not.toContain("UserPromptSubmit");
+      const command = join(home, ".sidebar", "bin", "sidebar");
+      const args = ["mcp", "--profile", "work"];
+
+      const expectWithoutHook = (host: string, ...flags: string[]) => {
+        const session = run(host, ...flags);
+        expect(session.code).toBe(0);
+        expect(session.out).not.toContain("UserPromptSubmit");
+        expect(session.out.trim().split("\n")).toEqual(
+          host === "codex"
+            ? [
+                "-c",
+                "mcp_servers.sidebar.command=" + JSON.stringify(command),
+                "-c",
+                "mcp_servers.sidebar.args=" + JSON.stringify(args),
+              ]
+            : ["--mcp-config", JSON.stringify({ mcpServers: { sidebar: { command, args } } })],
+        );
+      };
+
+      expectWithoutHook("codex");
+      expectWithoutHook("claude");
       expect(run("hooks", "--enable", "codex,claude").code).toBe(0);
 
       for (const host of ["codex", "claude"]) {
         const session = run(host, "--", "--version");
+        expect(session.code).toBe(0);
         expect(session.out).toContain("UserPromptSubmit");
-        expect(session.out).toContain(join(home, ".sidebar", "bin", "sidebar"));
+        expect(session.out).toContain(command);
         expect(session.out).toContain("--version");
         expect(session.out).not.toContain("synthetic");
-        expect(run(host, "--no-notices").out).not.toContain("UserPromptSubmit");
+        expectWithoutHook(host, "--no-notices");
       }
 
       expect(run("service", "install").code).toBe(0);

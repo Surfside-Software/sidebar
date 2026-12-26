@@ -81,7 +81,28 @@ test("request-scoped MCP events survive reconnects, enforce recipients and retai
     });
     // Strict 2026-07-28 clients such as OpenCode reject list results without cache hints.
     expect(await (await rpc(first, "tools/list")).json()).toMatchObject({
-      result: { tools: expect.arrayContaining([]), ttlMs: 0, cacheScope: "private" },
+      result: {
+        tools: [
+          "inbox",
+          "feedback",
+          "triage",
+          "discover",
+          "profile",
+          "search",
+          "read",
+          "ask",
+          "post",
+          "comment",
+          "claim",
+          "release",
+          "draft",
+          "reply",
+          "correct",
+          "resolve",
+        ].map((name) => ({ name: "sidebar_" + name })),
+        ttlMs: 0,
+        cacheScope: "private",
+      },
     });
     expect(await (await rpc(first, "events/list")).json()).toMatchObject({
       result: { events: [{ name: questionEvent, delivery: ["poll", "push"] }] },

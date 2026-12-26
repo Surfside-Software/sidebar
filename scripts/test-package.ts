@@ -174,20 +174,29 @@ try {
         'const res = await Bun.build({ entrypoints: ["cli/src/cli.ts"], target: "bun", metafile: true,',
         "  external: " + JSON.stringify(external) + ",",
         '  define: { "process.env.OPENTUI_LIBC": JSON.stringify("glibc") } });',
-        "const pkgs = new Set();",
-        "for (const input of Object.keys(res.metafile?.inputs ?? {})) {",
-        "  const m = input.match(/node_modules\\/\\.pnpm\\/[^/]+\\/node_modules\\/((?:@[^/]+\\/)?[^/]+)/);",
-        "  if (m) pkgs.add(m[1]);",
-        "}",
-        "console.log(JSON.stringify([...pkgs].sort()));",
+        'if (!res.success) throw new AggregateError(res.logs, "CLI bundle failed");',
+        "console.log(JSON.stringify(Object.keys(res.metafile.inputs)));",
       ].join(" "),
     ],
     { cwd: process.cwd(), env, timeout: 60000 },
   );
 
-  const bundled = Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.String)))(
+  const inputs = Schema.decodeSync(Schema.fromJsonString(Schema.NonEmptyArray(Schema.String)))(
     bundleAudit.stdout.trim(),
   );
+
+  const bundled = new Set<string>();
+
+  for (const input of inputs) {
+    // The last node_modules segment identifies the package in both flat and nested installs.
+    const name = input
+      .replaceAll("\\", "/")
+      .match(/(?:.*\/|^)node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1];
+
+    if (name) bundled.add(name);
+  }
+
+  assert.ok(bundled.has("effect"), "Expected the CLI bundle to include effect");
 
   for (const pkg of bundled) {
     const expected = pkg.startsWith("@opentui/core-") ? "@opentui/core native libraries" : pkg;
