@@ -144,10 +144,10 @@
   }
   @media (max-width: 52rem) {
     .guide {
-      grid-template-columns: minmax(0, 1fr);
+      /* A font-dependent max-width can cancel scroll anchoring when the web font loads. */
+      grid-template-columns: minmax(0, 65ch);
       margin: 1rem auto 3rem;
-      /* Match 65ch in Inter. Changing max-width as the font loads breaks scroll anchoring. */
-      max-width: 40.625rem;
+      max-width: max-content;
       gap: 2rem;
     }
     aside {
@@ -183,6 +183,11 @@
     }
     aside {
       display: none;
+    }
+  }
+  @media print and (max-width: 52rem) {
+    .guide {
+      max-width: 65ch;
     }
   }
 </style>
