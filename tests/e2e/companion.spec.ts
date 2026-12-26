@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { installation, listen } from "./installation.ts";
+import { installation, listen, type InstallationFixture } from "./installation.ts";
 import { draft, example, relay, responder } from "./companion.ts";
 
 const ask = {
@@ -391,6 +391,32 @@ test("one home keeps two installations' grants, wake sources, events and feedbac
   }
 });
 
+async function pairedResponder(
+  pilot: InstallationFixture,
+  port: number,
+  webhook: Awaited<ReturnType<typeof relay>>["config"],
+) {
+  const owner = await pilot.pair("avery", "owner");
+  await owner.invite("sam");
+  const actor = await pilot.pair("sam", "responder");
+
+  const host = await responder(
+    pilot,
+    actor,
+    "@sam/responder",
+    port,
+    "local",
+    undefined,
+    30,
+    webhook,
+  );
+
+  await host.enable();
+  await host.approve();
+
+  return { owner, actor, host };
+}
+
 test("signed wake verifies raw bytes, coalesces retries and pauses without losing work", async ({
   browser,
 }) => {
@@ -400,23 +426,7 @@ test("signed wake verifies raw bytes, coalesces retries and pauses without losin
   const local = await model();
 
   try {
-    const owner = await pilot.pair("avery", "owner");
-    await owner.invite("sam");
-    const actor = await pilot.pair("sam", "responder");
-
-    const host = await responder(
-      pilot,
-      actor,
-      "@sam/responder",
-      local.port,
-      "local",
-      undefined,
-      30,
-      proxy.config,
-    );
-
-    await host.enable();
-    await host.approve();
+    const { owner, actor, host } = await pairedResponder(pilot, local.port, proxy.config);
     proxy.release();
     const service = host.launch("daemon");
 
@@ -463,23 +473,7 @@ test("an occupied webhook port preserves outbound-only pickup", async ({ browser
   const local = await model();
 
   try {
-    const owner = await pilot.pair("avery", "owner");
-    await owner.invite("sam");
-    const actor = await pilot.pair("sam", "responder");
-
-    const host = await responder(
-      pilot,
-      actor,
-      "@sam/responder",
-      local.port,
-      "local",
-      undefined,
-      30,
-      proxy.config,
-    );
-
-    await host.enable();
-    await host.approve();
+    const { owner, host } = await pairedResponder(pilot, local.port, proxy.config);
     await owner.call("ask", ask);
     const service = host.launch("daemon");
 

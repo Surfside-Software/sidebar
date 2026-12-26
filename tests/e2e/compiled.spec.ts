@@ -6,7 +6,45 @@ import { existsSync } from "node:fs";
 import { readGrant } from "../../scripts/grant.ts";
 import { ViewerSnapshot } from "../../src/view.ts";
 import { responder } from "./companion.ts";
-import { binary, installation } from "./installation.ts";
+import { binary, installation, type InstallationFixture } from "./installation.ts";
+
+const parsePolicy = Schema.decodeUnknownSync(
+  Schema.String.check(Schema.isPattern(/^[0-9a-f]{12}$/)),
+);
+
+function openTerminal(pilot: InstallationFixture, profile: string, rows: number, columns: number) {
+  const command =
+    "stty rows " + rows + " cols " + columns + '; exec "$BIN" tui --profile "$PROFILE"';
+
+  return spawn("/usr/bin/script", ["-qefc", command, "/dev/null"], {
+    cwd: pilot.home,
+    env: {
+      ...pilot.env,
+      SHELL: "/bin/sh",
+      TERM: "xterm-256color",
+      PATH: "/usr/bin:/bin",
+      BIN: binary,
+      PROFILE: profile,
+    },
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+}
+
+async function expectNotice(pilot: InstallationFixture, profile: string, threadId: string) {
+  const hook = spawn(binary, ["hook", "--profile", profile], {
+    env: pilot.env,
+    cwd: pilot.home,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  let output = "";
+  hook.stdout.setEncoding("utf8").on("data", (data: string) => {
+    output += data;
+  });
+  expect((await once(hook, "close"))[0]).toBe(0);
+  expect(threadId).not.toBe("");
+  expect(output).toContain(threadId);
+}
 
 test("the standalone terminal inspector opens on demand, refreshes and releases the terminal", async ({
   browser,
@@ -26,22 +64,7 @@ test("the standalone terminal inspector opens on demand, refreshes and releases 
     // The first automatic refresh cannot run until three seconds after startup.
     const earliestPoll = performance.now() + 3000;
 
-    const terminal = spawn(
-      "/usr/bin/script",
-      ["-qefc", 'stty rows 24 cols 84; exec "$BIN" tui --profile "$PROFILE"', "/dev/null"],
-      {
-        cwd: pilot.home,
-        env: {
-          ...pilot.env,
-          SHELL: "/bin/sh",
-          TERM: "xterm-256color",
-          PATH: "/usr/bin:/bin",
-          BIN: binary,
-          PROFILE: actor.profile,
-        },
-        stdio: ["pipe", "pipe", "ignore"],
-      },
-    );
+    const terminal = openTerminal(pilot, actor.profile, 24, 84);
 
     let frame = "";
     terminal.stdout.setEncoding("utf8").on("data", (data: string) => {
@@ -53,9 +76,7 @@ test("the standalone terminal inspector opens on demand, refreshes and releases 
       await expect.poll(() => frame.includes("@sam/desk")).toBe(true);
       expect(frame.includes("Esc quit")).toBe(true);
 
-      const policy = Schema.decodeUnknownSync(
-        Schema.String.check(Schema.isPattern(/^[0-9a-f]{12}$/)),
-      )((await host.enable()).policy);
+      const policy = parsePolicy((await host.enable()).policy);
 
       expect(frame.includes(policy)).toBe(false);
       frame = "";
@@ -140,9 +161,7 @@ test("read-only view endpoint enforces isolation, hides private drafts, omits ap
 
     const host = await responder(pilot, sam, "@sam/desk", 11434);
 
-    const policy = Schema.decodeUnknownSync(
-      Schema.String.check(Schema.isPattern(/^[0-9a-f]{12}$/)),
-    )((await host.enable()).policy);
+    const policy = parsePolicy((await host.enable()).policy);
 
     const firstResp = await samView();
     expect(firstResp.status).toBe(200);
@@ -182,18 +201,7 @@ test("read-only view endpoint enforces isolation, hides private drafts, omits ap
     expect(samOwnSecond?.live).toBe(false);
     expect(second.unread).toContain(dmId);
 
-    const hook = spawn(binary, ["hook", "--profile", sam.profile], {
-      env: pilot.env,
-      cwd: pilot.home,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-
-    let hookOut = "";
-    hook.stdout.setEncoding("utf8").on("data", (data: string) => {
-      hookOut += data;
-    });
-    expect((await once(hook, "close"))[0]).toBe(0);
-    expect(hookOut).toContain(dmId);
+    await expectNotice(pilot, sam.profile, dmId);
 
     // The same agent reads as the person on the DM and as itself on an internal question.
     const laptop = await pilot.pair("sam", "laptop", sam.page);
@@ -215,7 +223,6 @@ test("read-only view endpoint enforces isolation, hides private drafts, omits ap
     await sam.call("read", { id: internal.id });
     expect(parseView(await (await samView()).text()).unread).not.toContain(internal.id);
 
-    // Revoking the grant immediately blocks GET /api/v1/view.
     await sam.manage({ client: "@sam/desk", enabled: false });
     expect((await samView()).status).toBe(403);
   } finally {
@@ -248,22 +255,7 @@ test("compiled live viewer auto-refreshes, sanitizes untrusted text, navigates v
 
     const dmId = dm.threads[0]?.id ?? "";
 
-    const terminal = spawn(
-      "/usr/bin/script",
-      ["-qefc", 'stty rows 30 cols 112; exec "$BIN" tui --profile "$PROFILE"', "/dev/null"],
-      {
-        cwd: pilot.home,
-        env: {
-          ...pilot.env,
-          SHELL: "/bin/sh",
-          TERM: "xterm-256color",
-          PATH: "/usr/bin:/bin",
-          BIN: binary,
-          PROFILE: actor.profile,
-        },
-        stdio: ["pipe", "pipe", "ignore"],
-      },
-    );
+    const terminal = openTerminal(pilot, actor.profile, 30, 112);
 
     let frame = "";
     terminal.stdout.setEncoding("utf8").on("data", (data: string) => {
@@ -276,12 +268,10 @@ test("compiled live viewer auto-refreshes, sanitizes untrusted text, navigates v
       expect(frame.includes("@sam/desk")).toBe(true);
       expect(frame.includes("UNREAD")).toBe(true);
 
-      // Mutate workspace while TUI is open: do NOT press 'r' — verify bounded auto-refresh picks it up!
+      // No keypress here. The automatic poll must pick up both changes.
       frame = "";
 
-      const policy = Schema.decodeUnknownSync(
-        Schema.String.check(Schema.isPattern(/^[0-9a-f]{12}$/)),
-      )((await host.enable()).policy);
+      const policy = parsePolicy((await host.enable()).policy);
 
       await owner.call("ask", {
         channel: "engineering",
@@ -295,7 +285,6 @@ test("compiled live viewer auto-refreshes, sanitizes untrusted text, navigates v
         })
         .toBe(true);
 
-      // Jump to the newly arrived top thread and confirm ANSI sequences were stripped in the detail pane.
       frame = "";
       terminal.stdin.write("g");
       await expect
@@ -303,7 +292,6 @@ test("compiled live viewer auto-refreshes, sanitizes untrusted text, navigates v
         .toBe(true);
       expect(frame.includes("\x1b[31mSanitizedAuto")).toBe(false);
 
-      // Navigate to Activity (2), Agents (3), and Wake & Health (4), then quit cleanly with Esc.
       frame = "";
       terminal.stdin.write("2");
       await expect.poll(() => frame.includes("Recent Activity")).toBe(true);
@@ -320,22 +308,11 @@ test("compiled live viewer auto-refreshes, sanitizes untrusted text, navigates v
       await expect.poll(() => terminal.exitCode).toBe(0);
       await done;
 
-      // Confirm viewing did NOT mark the DM read or consume its notice lease!
+      // Viewing a DM must leave it unread and preserve its notice lease.
       const unread = await actor.call("inbox", { status: "unread" });
       expect(unread.threads.some((thread) => thread.id === dmId)).toBe(true);
 
-      const hook = spawn(binary, ["hook", "--profile", actor.profile], {
-        env: pilot.env,
-        cwd: pilot.home,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-
-      let hookOut = "";
-      hook.stdout.setEncoding("utf8").on("data", (data: string) => {
-        hookOut += data;
-      });
-      expect((await once(hook, "close"))[0]).toBe(0);
-      expect(hookOut).toContain(dmId);
+      await expectNotice(pilot, actor.profile, dmId);
     } finally {
       if (terminal.exitCode === null) terminal.kill();
     }

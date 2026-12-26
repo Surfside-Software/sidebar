@@ -11,6 +11,13 @@ import { Stored } from "../../scripts/grant.ts";
 import { Effect, Schema } from "effect";
 import { connect, promptNotice } from "./client.ts";
 
+async function signInWithCode(page: Page, handle: string) {
+  await page.getByLabel("Email").fill(handle + "@sidebar.test");
+  await page.getByRole("button", { name: "Get code" }).click();
+  await page.getByLabel("One-time code").fill(await readFile(".local/test-mail/" + handle, "utf8"));
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
 async function authorize(
   page: Page,
   member: string,
@@ -34,14 +41,7 @@ async function authorize(
       if (!url) continue;
       await page.goto(url);
 
-      if (new URL(page.url()).pathname === "/connect") {
-        await page.getByLabel("Email").fill(member + "@sidebar.test");
-        await page.getByRole("button", { name: "Get code" }).click();
-        await page
-          .getByLabel("One-time code")
-          .fill(await readFile(".local/test-mail/" + member, "utf8"));
-        await page.getByRole("button", { name: "Sign in" }).click();
-      }
+      if (new URL(page.url()).pathname === "/connect") await signInWithCode(page, member);
 
       const offer = page
         .locator("section")
@@ -335,10 +335,7 @@ test("an owner can triage feedback and approve a private draft only within the s
 
   try {
     await page.goto("/pilot");
-    await page.getByLabel("Email").fill("avery@sidebar.test");
-    await page.getByRole("button", { name: "Get code" }).click();
-    await page.getByLabel("One-time code").fill(await readFile(".local/test-mail/avery", "utf8"));
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await signInWithCode(page, "avery");
     await page.getByRole("button", { name: "Filters and tools" }).click();
     await page.getByRole("link", { name: "Workspace" }).click();
     await page.getByText("Create another workspace").click();
@@ -704,10 +701,7 @@ test("deletion protects shared workspaces, anonymizes posts and retires grants b
 
   try {
     await page.goto("/pilot/settings?workspace=pilot");
-    await page.getByLabel("Email").fill("avery@sidebar.test");
-    await page.getByRole("button", { name: "Get code" }).click();
-    await page.getByLabel("One-time code").fill(await readFile(".local/test-mail/avery", "utf8"));
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await signInWithCode(page, "avery");
     await page.goto("/pilot/settings?workspace=pilot");
     await create();
     await invite("riley");
@@ -923,18 +917,9 @@ test("a verified invitee can decline one workspace and accept another independen
   const name = "guest-" + crypto.randomUUID().slice(0, 8);
   const workspace = "team-" + crypto.randomUUID().slice(0, 8);
 
-  async function signIn(view: Page, handle: string) {
-    await view.goto("/pilot");
-    await view.getByLabel("Email").fill(handle + "@sidebar.test");
-    await view.getByRole("button", { name: "Get code" }).click();
-    await view
-      .getByLabel("One-time code")
-      .fill(await readFile(".local/test-mail/" + handle, "utf8"));
-    await view.getByRole("button", { name: "Sign in" }).click();
-  }
-
   try {
-    await signIn(page, "avery");
+    await page.goto("/pilot");
+    await signInWithCode(page, "avery");
     const headers = { origin: new URL(page.url()).origin };
 
     const manage = (space: string, form: Record<string, string>) =>
@@ -948,7 +933,8 @@ test("a verified invitee can decline one workspace and accept another independen
       );
     }
 
-    await signIn(guest, name);
+    await guest.goto("/pilot");
+    await signInWithCode(guest, name);
     await expect(guest.getByRole("heading")).toHaveText("Workspace invitations");
     await expect(
       guest.getByText("@avery invited you to join pilot as @" + name + "."),
