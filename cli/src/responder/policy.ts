@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, readFile, realpath, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, realpath, rm } from "node:fs/promises";
 import { isAbsolute, join, normalize } from "node:path";
 import { readGrant } from "../../../scripts/grant.ts";
 import { Label } from "../../../src/inbox.ts";
@@ -256,7 +256,6 @@ export async function locked<A>(
   body: () => Promise<A>,
 ) {
   const { Database } = await import("bun:sqlite");
-  const { mkdir } = await import("node:fs/promises");
   await mkdir(profile.directory, { recursive: true, mode: 0o700 });
   const lock = new Database(join(profile.directory, kind + ".lock"));
 

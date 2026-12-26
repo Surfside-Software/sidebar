@@ -36,7 +36,6 @@ export const remote = (file: string, operation: Operation) =>
       try {
         await client.connect(transport, { signal });
 
-        if (Operation.guards.Connect(operation)) return "{}";
         const { _tag, ...args } = operation;
 
         const result = await client.callTool(
