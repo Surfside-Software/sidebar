@@ -82,6 +82,27 @@ test("an invited teammate can jump to the exchange on a phone and open the sourc
   await expect(page.locator("body")).toContainText("## First private exchange");
 });
 
+test("the pilot limits stay in view when fonts load after a mobile deep link", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fonts = Promise.withResolvers<void>();
+  const limits = page.getByRole("heading", { name: "Pilot limits" });
+
+  await page.route("**/*.woff2", async (route) => {
+    await fonts.promise;
+    await route.continue();
+  });
+
+  try {
+    await page.goto("/docs/data#pilot-limits", { waitUntil: "domcontentloaded" });
+    await expect(limits).toBeInViewport();
+  } finally {
+    fonts.resolve();
+  }
+
+  await page.evaluate(() => document.fonts.ready);
+  await expect(limits).toBeInViewport();
+});
+
 test("the Worker serves each guide, its Markdown and every internal anchor", async ({
   page,
   request,
