@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createTestRenderer } from "@opentui/core/testing";
-import { Effect } from "effect";
+import { Effect, Fiber, ManagedRuntime } from "effect";
+import { TestClock } from "effect/testing";
 import { ViewerSnapshot } from "../../src/view.ts";
 import type { LocalMachineStatus } from "../src/inspect.ts";
 import { mountViewer, type InitialViewerData } from "../src/tui.ts";
@@ -452,17 +453,18 @@ test("OpenTUI viewer supports keyboard navigation, auto-refresh, offline recover
     };
   });
 
-  const runPromise = Effect.runPromise(
+  await using runtime = ManagedRuntime.make(TestClock.layer());
+
+  const viewer = runtime.runFork(
     mountViewer(setup.renderer, {
       profile: { name: "desk", server: "https://sidebar.example.org" },
       initial,
       load,
       now: () => 1_765_800_100_000,
-      minRefreshMs: 25,
     }).pipe(Effect.scoped),
   );
 
-  // Initial render shows Inbox, wake fingerprint, draft banner and Esc quit.
+  await runtime.runPromise(TestClock.adjust(0));
   await setup.renderOnce();
   const initialFrame = setup.captureCharFrame();
   expect(initialFrame).toContain("@sam/desk");
@@ -470,7 +472,6 @@ test("OpenTUI viewer supports keyboard navigation, auto-refresh, offline recover
   expect(initialFrame).toContain("PENDING DRAFT");
   expect(initialFrame).toContain("Esc quit");
 
-  // Navigate to Agents (3), scroll detail down to see Wake limits, then Wake & Health (4) and back to Inbox (1).
   setup.mockInput.pressKey("3");
   await setup.renderOnce();
   expect(setup.captureCharFrame()).toContain("THIS MACHINE STATUS");
@@ -486,22 +487,18 @@ test("OpenTUI viewer supports keyboard navigation, auto-refresh, offline recover
   setup.mockInput.pressKey("1");
   await setup.renderOnce();
 
-  // Wait for automatic refresh #1 (offline) and #2 (recovery with sanitized new thread).
-  let recovered = "";
+  await runtime.runPromise(TestClock.adjust("3 seconds"));
+  await setup.renderOnce();
+  expect(setup.captureCharFrame()).toContain("[OFFLINE]");
 
-  for (let attempt = 0; attempt < 40; attempt++) {
-    await Bun.sleep(20);
-    await setup.renderOnce();
-    recovered = setup.captureCharFrame();
-
-    if (recovered.includes("Auto-refreshed")) break;
-  }
+  await runtime.runPromise(TestClock.adjust("6 seconds"));
+  await setup.renderOnce();
+  const recovered = setup.captureCharFrame();
 
   expect(recovered).toContain("Auto-refreshed");
   expect(recovered).toContain("[LIVE]");
   expect(recovered).not.toContain("\x1b[31m");
 
-  // Resize to narrow stacked layout and cramped layout, then back to wide.
   setup.resize(78, 22);
   await setup.renderOnce();
   expect(setup.captureCharFrame()).toContain("@sam/desk");
@@ -513,25 +510,20 @@ test("OpenTUI viewer supports keyboard navigation, auto-refresh, offline recover
   setup.resize(112, 30);
   await setup.renderOnce();
 
-  // Trigger manual refresh -> step #3 returns revoked and clears privileged thread text!
+  // Leave the next automatic poll asleep so only the shortcut can revoke access.
+  expect(step).toBe(2);
   setup.mockInput.pressKey("r");
-  let revokedFrame = "";
-
-  for (let attempt = 0; attempt < 40; attempt++) {
-    await Bun.sleep(15);
-    await setup.renderOnce();
-    revokedFrame = setup.captureCharFrame();
-
-    if (revokedFrame.includes("[REVOKED]")) break;
-  }
+  await runtime.runPromise(TestClock.adjust(0));
+  await setup.renderOnce();
+  expect(step).toBe(3);
+  const revokedFrame = setup.captureCharFrame();
 
   expect(revokedFrame).toContain("[REVOKED]");
   expect(revokedFrame).toContain("Access revoked");
   expect(revokedFrame).not.toContain("Revision C was used");
 
-  // Exit cleanly via Escape.
   setup.mockInput.pressEscape();
-  await runPromise;
+  await runtime.runPromise(Fiber.join(viewer));
 });
 
 test("older servers show local details without inferred presence or wake state", () => {

@@ -23,6 +23,9 @@ test("the standalone terminal inspector opens on demand, refreshes and releases 
     const actor = await pilot.pair("sam", "desk");
     const host = await responder(pilot, actor, "@sam/desk", 11434);
 
+    // The first automatic refresh cannot run until three seconds after startup.
+    const earliestPoll = performance.now() + 3000;
+
     const terminal = spawn(
       "/usr/bin/script",
       ["-qefc", 'stty rows 24 cols 84; exec "$BIN" tui --profile "$PROFILE"', "/dev/null"],
@@ -58,7 +61,10 @@ test("the standalone terminal inspector opens on demand, refreshes and releases 
       frame = "";
       terminal.stdin.write("r");
       // Incremental redraws may skip unchanged characters. This line is entirely new.
-      await expect.poll(() => frame.includes(policy)).toBe(true);
+      await expect
+        .poll(() => frame.includes(policy), { intervals: [50], timeout: 3000 })
+        .toBe(true);
+      expect(performance.now()).toBeLessThan(earliestPoll);
       terminal.stdin.write("\x1b");
       await expect.poll(() => terminal.exitCode).toBe(0);
       await done;

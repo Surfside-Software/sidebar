@@ -966,8 +966,8 @@ test("a verified invitee can decline one workspace and accept another independen
       .filter({ hasText: "join pilot as" })
       .getByRole("button", { name: "Decline" })
       .click();
-    await guest.reload();
     await expect(guest.getByRole("button", { name: "Accept" })).toHaveCount(1);
+    await guest.reload();
     await expect(guest.getByText("join pilot as", { exact: false })).toHaveCount(0);
     await page.reload();
     await expect(page.getByText("@" + name + " · invited")).toHaveCount(0);

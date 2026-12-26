@@ -55,7 +55,6 @@ interface ViewerSessionOptions {
   readonly initial: InitialViewerData;
   readonly load: Effect.Effect<InitialViewerData>;
   readonly now?: () => number;
-  readonly minRefreshMs?: number;
 }
 
 /** Mount the live, read-only Sidebar viewer onto any OpenTUI renderer (real terminal or test renderer). */
@@ -338,14 +337,9 @@ export const mountViewer = (renderer: CliRenderer, options: ViewerSessionOptions
     yield* Effect.forkScoped(
       Effect.forever(
         Effect.gen(function* () {
-          const delay =
-            options.minRefreshMs !== undefined
-              ? Math.min(model.nextRefreshMs, options.minRefreshMs)
-              : model.nextRefreshMs;
-
           yield* Queue.take(refreshQueue).pipe(
             Effect.asVoid,
-            Effect.timeoutOrElse({ duration: delay, orElse: () => Effect.void }),
+            Effect.timeoutOrElse({ duration: model.nextRefreshMs, orElse: () => Effect.void }),
           );
 
           update(applyRefreshStart(model));
