@@ -89,14 +89,8 @@ export function sanitizeText(input: string, multiline = false): string {
       continue;
     }
 
-    if (code === 0x0d) {
-      if (input.charCodeAt(i + 1) === 0x0a) i++;
-      result += multiline ? "\n" : " ";
-      i++;
-      continue;
-    }
-
-    if (code === 0x0a) {
+    if (code === 0x0d || code === 0x0a) {
+      if (code === 0x0d && input.charCodeAt(i + 1) === 0x0a) i++;
       result += multiline ? "\n" : " ";
       i++;
       continue;
@@ -121,12 +115,9 @@ export function sanitizeText(input: string, multiline = false): string {
 }
 
 function truncate(input: string, max: number): string {
-  if (max <= 0) return "";
   const clean = sanitizeText(input, false);
 
   if (clean.length <= max) return clean;
-
-  if (max === 1) return "…";
 
   return clean.slice(0, max - 1) + "…";
 }
@@ -473,15 +464,11 @@ const connectionBadges = {
 } as const;
 
 /** Build sanitized, width-aware text for all OpenTUI panes. */
-export function renderViewData(
-  model: ViewerModel,
-  width: number,
-  _height: number,
-  now = Date.now(),
-): RenderedView {
+export function renderViewData(model: ViewerModel, width: number, now = Date.now()): RenderedView {
   const safeWidth = Math.max(40, width);
   const wide = safeWidth >= 96;
-  const listWidth = Math.max(20, (wide ? Math.floor(safeWidth * 0.42) : safeWidth) - 8);
+  const listWidth = (wide ? Math.floor(safeWidth * 0.42) : safeWidth) - 8;
+  const serverNow = model.snapshot?.serverTime ?? now;
   const badge = connectionBadges[model.connection];
 
   const identity = model.snapshot
@@ -731,7 +718,6 @@ export function renderViewData(
       ];
     } else if (current?.kind === "own") {
       const { agent, isCurrent } = current;
-      const serverNow = model.snapshot?.serverTime ?? now;
       detailTitle = " " + sanitizeText(agent.client) + (isCurrent ? " (this profile)" : "") + " ";
       detailLines = [
         "Agent:      " + sanitizeText(agent.client),
@@ -768,7 +754,6 @@ export function renderViewData(
       ];
     } else if (current?.kind === "directory") {
       const { availability } = current.agent;
-      const serverNow = model.snapshot?.serverTime ?? now;
       detailTitle = " " + sanitizeText(current.agent.client) + " ";
       detailLines = [
         "Agent:      " + sanitizeText(current.agent.client),
@@ -828,7 +813,6 @@ export function renderViewData(
 
     const current = health[selectedRow];
     const linked = healthThreadId(model, current);
-    const serverNow = model.snapshot?.serverTime ?? now;
 
     if (current?.kind === "connection") {
       detailTitle = " Connection Health ";

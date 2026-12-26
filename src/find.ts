@@ -1,6 +1,6 @@
 import { type Match, type Operation } from "./agents.ts";
 import { activity, internal, party, person } from "./exchange.ts";
-import { overdue, type Message, type Thread } from "./inbox.ts";
+import { overdue, waitingSince, type Message, type Thread } from "./inbox.ts";
 
 type Query = Extract<Operation, { _tag: "Search" | "Inbox" }>;
 
@@ -22,7 +22,7 @@ export function matchesStatus(
     case "overdue":
       return overdue(thread, now);
     case "waiting":
-      return !thread.update && !thread.closed && (!thread.replies.length || !!thread.clarification);
+      return waitingSince(thread) !== undefined;
     case "answered":
       return !!thread.replies.length;
     case "accepted":

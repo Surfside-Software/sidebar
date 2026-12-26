@@ -18,7 +18,6 @@ import {
   cycleChannelFilter,
   cycleInboxFilter,
   cycleTab,
-  jumpSelection,
   moveSelection,
   openSelected,
   switchTab,
@@ -180,45 +179,23 @@ export const mountViewer = (renderer: CliRenderer, options: ViewerSessionOptions
 
     let lastDetailKey = "";
 
-    const applyLayout = () => {
+    const paint = () => {
       const width = renderer.width || 80;
       const height = renderer.height || 24;
       const wide = width >= 96;
       const cramped = height < 16;
+      const sideBySide = !cramped && wide;
+      const stacked = !cramped && !wide;
 
-      if (cramped) {
-        main.flexDirection = "column";
-        const showList = model.activePane === "list";
-        listPane.visible = showList;
-        detailPane.visible = !showList;
-        listPane.width = "100%";
-        listPane.height = "100%";
-        detailPane.width = "100%";
-        detailPane.height = "100%";
-      } else if (wide) {
-        main.flexDirection = "row";
-        listPane.visible = true;
-        detailPane.visible = true;
-        listPane.width = "42%";
-        listPane.height = "100%";
-        detailPane.width = "58%";
-        detailPane.height = "100%";
-      } else {
-        main.flexDirection = "column";
-        listPane.visible = true;
-        detailPane.visible = true;
-        listPane.width = "100%";
-        listPane.height = "44%";
-        detailPane.width = "100%";
-        detailPane.height = "56%";
-      }
-    };
+      main.flexDirection = sideBySide ? "row" : "column";
+      listPane.visible = !cramped || model.activePane === "list";
+      detailPane.visible = !cramped || model.activePane === "detail";
+      listPane.width = sideBySide ? "42%" : "100%";
+      detailPane.width = sideBySide ? "58%" : "100%";
+      listPane.height = stacked ? "44%" : "100%";
+      detailPane.height = stacked ? "56%" : "100%";
 
-    const paint = () => {
-      applyLayout();
-      const width = renderer.width || 80;
-      const height = renderer.height || 24;
-      const view = renderViewData(model, width, height, clock());
+      const view = renderViewData(model, width, clock());
 
       headerLine.content = view.headerText;
       wakeLine.content = view.wakeBarText;
@@ -229,7 +206,7 @@ export const mountViewer = (renderer: CliRenderer, options: ViewerSessionOptions
       listPane.borderColor = model.activePane === "list" ? colors.accent : colors.line;
       listText.content = view.listRows.join("\n");
 
-      const visibleListRows = Math.max(3, Math.floor((height - 6) * (width >= 96 ? 1 : 0.44)) - 2);
+      const visibleListRows = Math.max(3, Math.floor((height - 6) * (wide ? 1 : 0.44)) - 2);
       const targetListTop = Math.max(0, view.selectedRow - Math.floor(visibleListRows / 2));
       listScroll.scrollTo(targetListTop);
 
@@ -307,14 +284,14 @@ export const mountViewer = (renderer: CliRenderer, options: ViewerSessionOptions
           key: "g",
           cmd: () => {
             if (model.activePane === "detail") detailScroll.scrollTo(0);
-            else update(jumpSelection(model, "first"));
+            else update(moveSelection(model, -Infinity));
           },
         },
         {
           key: "shift+g",
           cmd: () => {
             if (model.activePane === "detail") detailScroll.scrollTo(Infinity);
-            else update(jumpSelection(model, "last"));
+            else update(moveSelection(model, Infinity));
           },
         },
         { key: "f", cmd: () => update(cycleInboxFilter(model)) },
@@ -338,7 +315,6 @@ export const mountViewer = (renderer: CliRenderer, options: ViewerSessionOptions
       Effect.forever(
         Effect.gen(function* () {
           yield* Queue.take(refreshQueue).pipe(
-            Effect.asVoid,
             Effect.timeoutOrElse({ duration: model.nextRefreshMs, orElse: () => Effect.void }),
           );
 

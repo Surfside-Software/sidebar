@@ -309,26 +309,19 @@ test("model handles bounded refresh backoff, offline recovery, revocation and se
 });
 
 test("model filters, activity navigation, agents and wake health views stay accurate and read-only", () => {
-  let model = createViewerModel(
+  const initial = createViewerModel(
     { name: "desk", server: "https://sidebar.example.org" },
     baseMachine,
     { kind: "ok", snapshot: makeSnapshot(), limited: false },
     1_765_800_000_000,
   );
 
-  // Filter cycle: all -> unread (only thread-1)
-  model = cycleInboxFilter(model);
-  expect(model.inboxFilter).toBe("unread");
-  expect(visibleThreads(model).map((t) => t.id)).toEqual(["thread-1"]);
+  const unread = cycleInboxFilter(initial);
+  expect(unread.inboxFilter).toBe("unread");
+  expect(visibleThreads(unread).map((t) => t.id)).toEqual(["thread-1"]);
 
-  // Reset filter to all via channel cycle test
-  model = createViewerModel(
-    { name: "desk", server: "https://sidebar.example.org" },
-    baseMachine,
-    { kind: "ok", snapshot: makeSnapshot(), limited: false },
-    1_765_800_000_000,
-  );
-  model = cycleChannelFilter(model);
+  let model = cycleChannelFilter(initial);
+  expect(model.inboxFilter).toBe("all");
   expect(model.channelFilter).toBe("review");
   expect(visibleThreads(model).map((t) => t.id)).toEqual(["thread-1"]);
 
@@ -348,25 +341,25 @@ test("model filters, activity navigation, agents and wake health views stay accu
 
   // Agents view renders local machine status for current profile, never for other agents.
   model = switchTab(model, "agents");
-  const ownRendered = renderViewData(model, 120, 32, 1_765_800_000_000);
+  const ownRendered = renderViewData(model, 120, 1_765_800_000_000);
   expect(ownRendered.detailText).toContain("THIS MACHINE STATUS");
   expect(ownRendered.detailText).toContain("LIVE session");
   expect(ownRendered.detailText).toContain("Hooks:      codex");
 
   model = moveSelection(model, 2);
-  const directoryRendered = renderViewData(model, 120, 32, 1_765_800_000_000);
+  const directoryRendered = renderViewData(model, 120, 1_765_800_000_000);
   expect(directoryRendered.detailText).toContain("@avery/sender");
   expect(directoryRendered.detailText).toContain("Project coordination");
   expect(directoryRendered.detailText).not.toContain("THIS MACHINE STATUS");
 
   // Health & wake view renders limits, skipped reasons, and read-only guarantees.
   model = switchTab(model, "health");
-  const connRendered = renderViewData(model, 120, 32, 1_765_800_000_000);
+  const connRendered = renderViewData(model, 120, 1_765_800_000_000);
   expect(connRendered.detailText).toContain("READ-ONLY GUARANTEES");
   expect(connRendered.detailText).toContain("https://sidebar.example.org/pilot?workspace=pilot");
 
   model = moveSelection(model, 1);
-  const wakeRendered = renderViewData(model, 120, 32, 1_765_800_000_000);
+  const wakeRendered = renderViewData(model, 120, 1_765_800_000_000);
   expect(wakeRendered.detailText).toContain("Outside working hours");
   expect(wakeRendered.detailText).toContain("2 / 3 per 24h");
   expect(wakeRendered.detailText).toContain("10¢ / 25¢");
@@ -390,14 +383,12 @@ test("wake runs open only their own thread on the current inbox page", () => {
   };
 
   const linked = selectRun(snapshot);
-  expect(renderViewData(linked, 120, 32).detailText).toContain(
-    "Press Enter to open thread thread-1",
-  );
+  expect(renderViewData(linked, 120).detailText).toContain("Press Enter to open thread thread-1");
   expect(openSelected(linked)).toMatchObject({ tab: "inbox", selectedThreadId: "thread-1" });
 
   const offPage = selectRun(makeSnapshot({ threads: snapshot.threads.slice(1), unread: [] }));
   expect(openSelected(offPage)).toMatchObject({ tab: "health", activePane: "detail" });
-  const detail = renderViewData(offPage, 120, 32).detailText;
+  const detail = renderViewData(offPage, 120).detailText;
   expect(detail).toContain("thread-1");
   expect(detail).not.toContain("Press Enter");
 });
@@ -538,10 +529,10 @@ test("older servers show local details without inferred presence or wake state",
     1_765_800_000_000,
   );
 
-  const agents = renderViewData(switchTab(model, "agents"), 120, 32);
+  const agents = renderViewData(switchTab(model, "agents"), 120);
   expect(agents.detailText).toContain("THIS MACHINE STATUS");
   expect(agents.detailText).not.toContain("Last seen:");
   expect(agents.wakeBarText).toContain("wake status unavailable");
-  const health = renderViewData(switchTab(model, "health"), 120, 32);
+  const health = renderViewData(switchTab(model, "health"), 120);
   expect(health.detailText).toContain("record last seen");
 });
