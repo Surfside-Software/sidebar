@@ -31,29 +31,31 @@ const effectRules = [
   "prefer-effect-match",
 ];
 
+const ignoredPaths = [
+  "repos/**",
+  "site/**",
+  "cli/dist/**",
+  ".local/**",
+  "tools/oxlint/**",
+  "node_modules/**",
+  "build/**",
+  "dist/**",
+  "release/**",
+  ".alchemy/**",
+  ".wrangler/**",
+  "test-results/**",
+  ".project-kit/**",
+  "design/reference/**",
+  ".agents/**",
+  ".codex/**",
+  ".claude/**",
+];
+
 /** Enable the pinned generic and Effect rules from the vendored plugins. */
 export function lintSettings(pluginDirectory = "tools/oxlint/anti-slop") {
   return {
     options: { typeAware: true, typeCheck: true },
-    ignorePatterns: [
-      "repos/**",
-      "site/**",
-      "cli/dist/**",
-      ".local/**",
-      "tools/oxlint/**",
-      "node_modules/**",
-      "build/**",
-      "dist/**",
-      "release/**",
-      ".alchemy/**",
-      ".wrangler/**",
-      "test-results/**",
-      ".project-kit/**",
-      "design/reference/**",
-      ".agents/**",
-      ".codex/**",
-      ".claude/**",
-    ],
+    ignorePatterns: [...ignoredPaths],
     jsPlugins: [
       { name: "anti-slop", specifier: resolve(pluginDirectory, "index.ts") },
       { name: "anti-slop-effect", specifier: resolve(pluginDirectory, "effect/index.ts") },
@@ -69,24 +71,4 @@ export function lintSettings(pluginDirectory = "tools/oxlint/anti-slop") {
 }
 
 /** Keep vendored references and generated outputs outside formatting. */
-export const formatIgnores = [
-  "docs/PRD.md",
-  "cli/dist/**",
-  ".local/**",
-  "repos/**",
-  "site/**",
-  "tools/oxlint/**",
-  "node_modules/**",
-  "build/**",
-  "dist/**",
-  "release/**",
-  ".alchemy/**",
-  ".wrangler/**",
-  "test-results/**",
-  "pnpm-lock.yaml",
-  ".project-kit/**",
-  "design/reference/**",
-  ".agents/**",
-  ".codex/**",
-  ".claude/**",
-];
+export const formatIgnores = [...ignoredPaths, "pnpm-lock.yaml", "docs/PRD.md"];
