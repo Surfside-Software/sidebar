@@ -1,8 +1,5 @@
 import { person } from "../../src/exchange.ts";
-import type { Citation, Thread } from "../../src/inbox.ts";
-
-type CitationEntry = typeof Citation.Type;
-
+import { type Citation, type Thread, waitingSince } from "../../src/inbox.ts";
 import { traceEvents } from "../../src/trace.ts";
 import type {
   DirectoryAgentView,
@@ -13,6 +10,8 @@ import type {
   WakeView,
 } from "../../src/view.ts";
 import type { LocalMachineStatus, ViewerFetchResult } from "./inspect.ts";
+
+type CitationEntry = typeof Citation.Type;
 
 const viewerTabs = ["inbox", "activity", "agents", "health"] as const;
 
@@ -101,9 +100,7 @@ export function visibleThreads(model: ViewerModel): ReadonlyArray<Thread> {
       case "unread":
         return unread.has(thread.id);
       case "waiting":
-        return (
-          !thread.update && !thread.closed && (!thread.replies.length || !!thread.clarification)
-        );
+        return waitingSince(thread) !== undefined;
       case "review":
         return Boolean(
           thread.claim?.reviewing || thread.claims?.some((slot) => Boolean(slot.reviewing)),
@@ -294,8 +291,6 @@ function clampSelection(model: ViewerModel): ViewerModel {
   const clampTab = (tab: ViewerTab) => {
     const count = listLength(model, tab);
 
-    if (count === 0) return 0;
-
     return Math.max(0, Math.min(model.selectedIndex[tab], count - 1));
   };
 
@@ -349,13 +344,11 @@ export function applyRefreshResult(
   result: ViewerFetchResult,
   now = Date.now(),
 ): ViewerModel {
+  const backoff = Math.min(MAX_REFRESH_MS, Math.max(MIN_REFRESH_MS, model.nextRefreshMs * 2));
+
   if (result.kind === "ok") {
     const nextDigest = snapshotDigest(result.snapshot, machine);
-    const changed = nextDigest !== model.digest;
-
-    const nextRefreshMs = changed
-      ? MIN_REFRESH_MS
-      : Math.min(MAX_REFRESH_MS, Math.max(MIN_REFRESH_MS, model.nextRefreshMs * 2));
+    const nextRefreshMs = nextDigest === model.digest ? backoff : MIN_REFRESH_MS;
 
     return clampSelection({
       ...model,
@@ -386,16 +379,11 @@ export function applyRefreshResult(
     });
   }
 
-  const nextRefreshMs =
-    result.kind === "rate_limited"
-      ? Math.max(RATE_LIMIT_MIN_MS, Math.min(MAX_REFRESH_MS, model.nextRefreshMs * 2))
-      : Math.min(MAX_REFRESH_MS, Math.max(MIN_REFRESH_MS, model.nextRefreshMs * 2));
-
   return clampSelection({
     ...model,
     connection: result.kind,
     statusMessage: result.message,
-    nextRefreshMs,
+    nextRefreshMs: result.kind === "rate_limited" ? Math.max(RATE_LIMIT_MIN_MS, backoff) : backoff,
     machine,
   });
 }
@@ -453,14 +441,6 @@ export function moveSelection(model: ViewerModel, delta: number): ViewerModel {
     ...model,
     selectedIndex: { ...model.selectedIndex, [model.tab]: next },
   };
-}
-
-export function jumpSelection(model: ViewerModel, edge: "first" | "last"): ViewerModel {
-  const count = listLength(model, model.tab);
-
-  if (count === 0) return model;
-
-  return moveSelection(model, edge === "first" ? -count : count);
 }
 
 /** Wake history can include older threads beyond the read-only inbox page. */
