@@ -10,6 +10,7 @@ import {
   createViewerModel,
   cycleChannelFilter,
   cycleInboxFilter,
+  healthItems,
   moveSelection,
   openSelected,
   switchTab,
@@ -369,6 +370,35 @@ test("model filters, activity navigation, agents and wake health views stay accu
   expect(wakeRendered.detailText).toContain("2 / 3 per 24h");
   expect(wakeRendered.detailText).toContain("10¢ / 25¢");
   expect(wakeRendered.detailText).toContain(fingerprint.slice(0, 12));
+});
+
+test("wake runs open only their own thread on the current inbox page", () => {
+  const snapshot = makeSnapshot();
+
+  const selectRun = (page: ViewerSnapshot) => {
+    const model = createViewerModel(
+      { name: "desk", server: "https://sidebar.example.org" },
+      baseMachine,
+      { kind: "ok", snapshot: page, limited: false },
+    );
+
+    const index = healthItems(model).findIndex((item) => item.kind === "wake_run");
+    expect(index).toBeGreaterThanOrEqual(0);
+
+    return moveSelection(switchTab(model, "health"), index);
+  };
+
+  const linked = selectRun(snapshot);
+  expect(renderViewData(linked, 120, 32).detailText).toContain(
+    "Press Enter to open thread thread-1",
+  );
+  expect(openSelected(linked)).toMatchObject({ tab: "inbox", selectedThreadId: "thread-1" });
+
+  const offPage = selectRun(makeSnapshot({ threads: snapshot.threads.slice(1), unread: [] }));
+  expect(openSelected(offPage)).toMatchObject({ tab: "health", activePane: "detail" });
+  const detail = renderViewData(offPage, 120, 32).detailText;
+  expect(detail).toContain("thread-1");
+  expect(detail).not.toContain("Press Enter");
 });
 
 test("OpenTUI viewer supports keyboard navigation, auto-refresh, offline recovery, resize and clean exit", async () => {

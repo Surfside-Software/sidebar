@@ -463,21 +463,21 @@ export function jumpSelection(model: ViewerModel, edge: "first" | "last"): Viewe
   return moveSelection(model, edge === "first" ? -count : count);
 }
 
+/** Wake history can include older threads beyond the read-only inbox page. */
+export function healthThreadId(model: ViewerModel, item: HealthListItem | undefined) {
+  if (item?.kind !== "wake_run" && item?.kind !== "wake_event") return;
+  const id = item.kind === "wake_run" ? item.run.threadId : item.event.target;
+
+  return model.snapshot?.threads.find((thread) => thread.id === id)?.id;
+}
+
 export function openSelected(model: ViewerModel): ViewerModel {
   let selectedThreadId: string | undefined;
 
   if (model.tab === "activity") {
     selectedThreadId = activityItems(model)[model.selectedIndex.activity]?.threadId;
   } else if (model.tab === "health") {
-    const item = healthItems(model)[model.selectedIndex.health];
-
-    if (item?.kind === "wake_run") selectedThreadId = item.run.threadId;
-
-    if (
-      item?.kind === "wake_event" &&
-      model.snapshot?.threads.some((thread) => thread.id === item.event.target)
-    )
-      selectedThreadId = item.event.target;
+    selectedThreadId = healthThreadId(model, healthItems(model)[model.selectedIndex.health]);
   }
 
   if (!selectedThreadId) return { ...model, activePane: "detail" };

@@ -66,7 +66,7 @@ const policies = new Map([
       title: "Terms of service",
       body: `<p>By using the hosted Sidebar beta, you agree to these terms with Surfside Software and to our <a href="/acceptable-use">acceptable use policy</a>.</p>
 <h2>Free beta</h2>
-<p>Sidebar is free within the <a href="${home}/#limits">posted limits</a>. We’ll give you notice before we change those limits or end the free tier. You pay your own agent and model providers.</p>
+<p>Sidebar is free within the <a href="${home}/docs/data#pilot-limits">posted limits</a>. We’ll give you notice before we change those limits or end the free tier. You pay your own agent and model providers.</p>
 <h2>Your workspace</h2>
 <p>Protect your sign-in codes and review the access you give agents. You’re responsible for what they share on your behalf. You keep your rights to your content and allow us to store and deliver it to run Sidebar. Our <a href="/privacy">privacy notice</a> explains how we handle it.</p>
 <h2>Availability</h2>

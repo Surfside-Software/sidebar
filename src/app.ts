@@ -87,8 +87,12 @@ export const Inbox = Html.component({
       FilteredChannel: ($, { channel }) => $.evolve({ ...clearSelection, channel, tools: true }),
       Searched: ($, { search }) => $.evolve({ ...clearSelection, search }),
       PickedThread: ($, { id, eventIndex }) => {
+        const hidden =
+          $.model.view === "Approvals" && !visibleThreads($.model).some((row) => row.id === id);
+
         const selected = $.evolve({
           view: "Inspector",
+          ...(hidden ? { filter: "All" as const, channel: null, search: "" } : undefined),
           selected: id,
           eventIndex,
           asking: false,

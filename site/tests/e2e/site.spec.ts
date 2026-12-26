@@ -152,6 +152,7 @@ test("the Worker serves each guide, its Markdown and every internal anchor", asy
     expect(full).toContain(await raw.text());
   }
 
+  expect(anchors.has("/docs/data#pilot-limits")).toBe(true);
   expect([...links].filter((link) => !anchors.has(link))).toEqual([]);
   expect(await (await request.get("/robots.txt")).text()).toContain(
     "Sitemap: " + origin + "/sitemap.xml",

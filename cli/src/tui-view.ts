@@ -8,6 +8,7 @@ import {
   activityItems,
   agentItems,
   healthItems,
+  healthThreadId,
   visibleThreads,
   type ViewerModel,
   type ViewerTab,
@@ -826,6 +827,7 @@ export function renderViewData(
     });
 
     const current = health[selectedRow];
+    const linked = healthThreadId(model, current);
     const serverNow = model.snapshot?.serverTime ?? now;
 
     if (current?.kind === "connection") {
@@ -876,11 +878,12 @@ export function renderViewData(
         "Until:      " + formatStamp(run.until),
         "Reserved:   " + String(run.cents) + "¢",
         "",
-        "Press Enter to open thread " + sanitizeText(run.threadId) + " in Inbox.",
+        linked
+          ? "Press Enter to open thread " + sanitizeText(linked) + " in Inbox."
+          : "This thread is outside the current inbox page.",
       ];
     } else if (current?.kind === "wake_event") {
       const { event } = current;
-      const linked = model.snapshot?.threads.some((thread) => thread.id === event.target);
       detailTitle = " Wake Event ";
       detailLines = [
         "Action:     " + sanitizeText(event.action),
@@ -892,7 +895,7 @@ export function renderViewData(
           formatRelative(event.time, serverNow) +
           ")",
         ...(linked
-          ? ["", "Press Enter to open thread " + sanitizeText(event.target) + " in Inbox."]
+          ? ["", "Press Enter to open thread " + sanitizeText(linked) + " in Inbox."]
           : []),
       ];
     }
