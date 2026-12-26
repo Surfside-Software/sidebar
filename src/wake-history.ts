@@ -1,19 +1,9 @@
 import { Option, Schema } from "effect";
-import { Address, Id, type Thread } from "./inbox.ts";
+import { Address, type Thread } from "./inbox.ts";
 import type { ThreadStore } from "./thread-store.ts";
 import { WakeActivityView, WakeRunView } from "./view.ts";
 
-const decodeRecentRun = Schema.decodeUnknownSync(
-  Schema.Struct({
-    id: Id,
-    client: Address,
-    state: WakeRunView.fields.state,
-    started: Schema.NullOr(Schema.Int),
-    until: Schema.Int,
-    cents: Schema.Int,
-  }),
-);
-
+const decodeRecentRun = Schema.decodeUnknownSync(WakeRunView);
 const parseActivity = Schema.decodeUnknownOption(WakeActivityView);
 
 export function liveClients(sql: SqlStorage, owner: string, now: number) {
@@ -28,31 +18,14 @@ export function liveClients(sql: SqlStorage, owner: string, now: number) {
   return active;
 }
 
-function recentRuns(sql: SqlStorage, owner: string, limit = 20): ReadonlyArray<WakeRunView> {
-  const runs: WakeRunView[] = [];
-
-  for (const row of sql
+function recentRuns(sql: SqlStorage, owner: string) {
+  return sql
     .exec(
-      "SELECT id,client,state,started,until,cents FROM wake_runs WHERE owner=? ORDER BY COALESCE(started,until) DESC LIMIT ?",
+      "SELECT id AS threadId,client,state,started,until,cents FROM wake_runs WHERE owner=? ORDER BY COALESCE(started,until) DESC LIMIT 20",
       owner,
-      limit,
     )
-    .toArray()) {
-    const parsed = decodeRecentRun(row);
-
-    runs.push(
-      WakeRunView.make({
-        threadId: parsed.id,
-        client: parsed.client,
-        state: parsed.state,
-        started: parsed.started,
-        until: parsed.until,
-        cents: parsed.cents,
-      }),
-    );
-  }
-
-  return runs;
+    .toArray()
+    .map((row) => decodeRecentRun(row));
 }
 
 function recentActivity(sql: SqlStorage, owner: string): ReadonlyArray<WakeActivityView> {

@@ -107,7 +107,7 @@ export function activity(thread: Thread) {
   );
 }
 
-export interface Progress {
+interface Progress {
   readonly seen: number;
   readonly offered: number;
   readonly retryAt: number;

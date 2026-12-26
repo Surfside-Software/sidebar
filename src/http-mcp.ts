@@ -4,7 +4,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { modern } from "./modern-mcp.ts";
 import { Operation } from "./agents.ts";
-import { invoke, type Run } from "./operations.ts";
+import { callTool, type Run } from "./operations.ts";
 import { definitions, instructions } from "./tools.ts";
 
 /** Stateless Streamable HTTP. Each request binds its own verified grant, even behind a gateway. */
@@ -40,17 +40,9 @@ export async function httpMcp(request: Request, run: Run, route: Parameters<type
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: definitions.map(({ tool }) => tool),
   }));
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-    const fail = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
-    const outcome = await invoke(run, params.name, params.arguments);
-
-    if (!outcome.ok) return fail(outcome.error);
-
-    return {
-      content: [{ type: "text" as const, text: JSON.stringify(outcome.result) }],
-      structuredContent: outcome.result,
-    };
-  });
+  server.setRequestHandler(CallToolRequestSchema, ({ params }) =>
+    callTool(run, params.name, params.arguments),
+  );
   const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
   await server.connect(transport);
 

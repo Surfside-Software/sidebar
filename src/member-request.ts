@@ -15,6 +15,8 @@ const Context = Schema.Struct({
   origin: Schema.String,
 });
 
+const clientFields = { owner: Address, clientId: Schema.String };
+
 const MemberRequest = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("remove"), owner: Person, target: Person }),
   Schema.Struct({
@@ -23,12 +25,7 @@ const MemberRequest = Schema.Union([
     clientId: Schema.String,
     address: Address,
   }),
-  Schema.Struct({
-    kind: Schema.Literal("grant"),
-    owner: Address,
-    clientId: Schema.String,
-    address: Address,
-  }),
+  Schema.Struct({ kind: Schema.Literal("grant"), ...clientFields, address: Address }),
   Schema.Struct({
     kind: Schema.Literal("browser"),
     owner: Address,
@@ -40,32 +37,13 @@ const MemberRequest = Schema.Union([
     triage: Schema.optionalKey(Triage),
     feedback: Schema.optionalKey(FeedbackReview),
   }),
-  Schema.Struct({
-    kind: Schema.Literal("view"),
-    owner: Address,
-    clientId: Schema.String,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("presence"),
-    owner: Address,
-    clientId: Schema.String,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("wake"),
-    owner: Address,
-    clientId: Schema.String,
-    operation: WakeAction,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("event"),
-    owner: Address,
-    clientId: Schema.String,
-    operation: EventOperation,
-  }),
+  Schema.Struct({ kind: Schema.Literal("view"), ...clientFields }),
+  Schema.Struct({ kind: Schema.Literal("presence"), ...clientFields }),
+  Schema.Struct({ kind: Schema.Literal("wake"), ...clientFields, operation: WakeAction }),
+  Schema.Struct({ kind: Schema.Literal("event"), ...clientFields, operation: EventOperation }),
   Schema.Struct({
     kind: Schema.Literal("agent"),
-    owner: Address,
-    clientId: Schema.String,
+    ...clientFields,
     operation: Operation,
     taskRecipient: Schema.optionalKey(Address),
   }),

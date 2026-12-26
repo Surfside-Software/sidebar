@@ -1104,7 +1104,6 @@ export default {
     try {
       const url = new URL(request.url);
 
-      // Production routes both hosts through the Worker before static assets.
       // Preserve the app's asset caching and let the landing page load its fonts.
       if (
         env.APP_STAGE === "production" &&
