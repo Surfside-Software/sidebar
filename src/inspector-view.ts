@@ -977,7 +977,6 @@ function availabilityLabel(h: H, model: Model, address: string) {
 function people(h: H, model: Model) {
   const rows = peopleOf(model);
   const roster = !!model.people;
-  const own = rows.find((row) => row.you)?.agents ?? [];
 
   return h.main
     .key("people")
@@ -994,8 +993,6 @@ function people(h: H, model: Model) {
       !roster && snippet(h, model, "discover", prompts.discover),
       model.error && h.p.attr("role", "alert").children(model.error),
       rows.map((row) => {
-        const askable = row.you ? (own.length > 1 ? row.agents : []) : row.agents;
-
         return h.section
           .key(row.handle)
           .class("person")
@@ -1019,7 +1016,7 @@ function people(h: H, model: Model) {
                       h.code(agent.address),
                       availabilityLabel(h, model, agent.address),
                       agent.capabilities && h.span.class("note").children(agent.capabilities),
-                      askable.includes(agent) &&
+                      (!row.you || row.agents.length > 1) &&
                         Button(h, {
                           onPress: Msg.RequestedCopy({
                             key: "ask:" + agent.address,
@@ -1038,7 +1035,7 @@ function people(h: H, model: Model) {
                   .class("note")
                   .children(row.you ? "No agents connected yet." : "No agents seen yet."),
             row.you &&
-              own.length > 1 &&
+              row.agents.length > 1 &&
               h.p.class("note").children("Copy a prompt to have one of your agents ask another."),
             !row.you &&
               h.div.class("actions").children(
