@@ -76,7 +76,7 @@ export async function readGrant(file: string) {
 
 const busy = Schema.is(Schema.Struct({ code: Schema.Literal("EEXIST") }));
 
-/** The longest caller deadline is five seconds. Reclaim abandoned locks after a crash. */
+/** Reclaim abandoned locks after a crash. */
 async function acquire(lock: string, signal: AbortSignal) {
   while (!signal.aborted) {
     try {

@@ -68,7 +68,6 @@ interface LocalWakeSummary {
   readonly model?: string;
   readonly sourcesCount?: number;
   readonly delivery?: string;
-  readonly hasWebhook?: boolean;
 }
 
 export interface LocalMachineStatus {
@@ -84,6 +83,21 @@ export type ViewerFetchResult =
   | { readonly kind: "revoked"; readonly message: string }
   | { readonly kind: "rate_limited"; readonly message: string }
   | { readonly kind: "offline"; readonly message: string };
+
+const revoked = {
+  kind: "revoked",
+  message: "Access denied. This grant may be revoked or removed.",
+} satisfies ViewerFetchResult;
+
+const rateLimited = {
+  kind: "rate_limited",
+  message: "Workspace rate limit reached. Backing off refresh.",
+} satisfies ViewerFetchResult;
+
+const offline = {
+  kind: "offline",
+  message: "Server unreachable. Retrying automatically.",
+} satisfies ViewerFetchResult;
 
 const parseSnapshot = Schema.decodeOption(Schema.fromJsonString(ViewerSnapshot));
 
@@ -122,7 +136,6 @@ const readLocalMachineStatus = (profile: Selection) =>
           model: consent.policy.host.model,
           sourcesCount: consent.policy.sources.length,
           delivery,
-          hasWebhook: !!consent.policy.webhook,
         };
       },
       catch: (): LocalWakeSummary => ({ configured: true, integrityError: true }),
@@ -192,22 +205,11 @@ const fallbackViewerFetch = (profile: Selection) =>
     return { kind: "ok", snapshot, limited: true } satisfies ViewerFetchResult;
   }).pipe(
     Effect.catch((error): Effect.Effect<ViewerFetchResult> => {
-      if (error.message === "Access denied")
-        return Effect.succeed({
-          kind: "revoked",
-          message: "Access denied. This grant may be revoked or removed.",
-        });
+      if (error.message === "Access denied") return Effect.succeed(revoked);
 
-      if (error.message === "Workspace limit reached")
-        return Effect.succeed({
-          kind: "rate_limited",
-          message: "Workspace rate limit reached. Backing off refresh.",
-        });
+      if (error.message === "Workspace limit reached") return Effect.succeed(rateLimited);
 
-      return Effect.succeed({
-        kind: "offline",
-        message: "Server unreachable. Retrying automatically.",
-      });
+      return Effect.succeed(offline);
     }),
   );
 
@@ -236,25 +238,13 @@ const fetchViewerSnapshot = (profile: Selection): Effect.Effect<ViewerFetchResul
       Effect.orElseSucceed(() => ({ status: 0, text: "" })),
     );
 
-    if (response.status === 401 || response.status === 403)
-      return {
-        kind: "revoked",
-        message: "Access denied. This grant may be revoked or removed.",
-      } satisfies ViewerFetchResult;
+    if (response.status === 401 || response.status === 403) return revoked;
 
-    if (response.status === 429)
-      return {
-        kind: "rate_limited",
-        message: "Workspace rate limit reached. Backing off refresh.",
-      } satisfies ViewerFetchResult;
+    if (response.status === 429) return rateLimited;
 
     if (response.status === 404) return yield* fallbackViewerFetch(profile);
 
-    if (response.status !== 200)
-      return {
-        kind: "offline",
-        message: "Server unreachable. Retrying automatically.",
-      } satisfies ViewerFetchResult;
+    if (response.status !== 200) return offline;
 
     const decoded = parseSnapshot(response.text);
 

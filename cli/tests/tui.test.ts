@@ -34,7 +34,6 @@ const baseMachine: LocalMachineStatus = {
     model: "sidebar-local",
     sourcesCount: 1,
     delivery: "poll",
-    hasWebhook: false,
   },
 };
 

@@ -2,7 +2,6 @@
 // native build once to prove it starts. Cross-compile with a Bun target:
 //   bun scripts/build.ts --target bun-darwin-arm64
 import { parseArgs } from "node:util";
-import packageJson from "../package.json" with { type: "json" };
 
 const targets = [
   "bun-linux-x64",
@@ -26,19 +25,16 @@ const windows = target === undefined ? process.platform === "win32" : target.inc
 const name = target === undefined ? "sidebar" : `sidebar-${target.slice(4)}`;
 const outfile = `dist/${name}${windows ? ".exe" : ""}`;
 
-// OpenTUI picks its native library by platform, and by OPENTUI_LIBC on Linux.
-// Fixing the libc at build time keeps the bundler from needing every variant.
-const define =
-  "@opentui/core" in packageJson.dependencies
-    ? { "process.env.OPENTUI_LIBC": JSON.stringify(target?.includes("musl") ? "musl" : "glibc") }
-    : {};
-
 // A shipped binary must not pick up a .env or bunfig.toml from wherever it runs.
 const compile = { outfile, autoloadDotenv: false, autoloadBunfig: false };
 
 const result = await Bun.build({
   entrypoints: ["src/cli.ts"],
-  define: { ...define, "import.meta.env.SIDEBAR_COMPILED": JSON.stringify("native") },
+  define: {
+    // OpenTUI must select the target's libc even when cross-compiling.
+    "process.env.OPENTUI_LIBC": JSON.stringify(target?.includes("musl") ? "musl" : "glibc"),
+    "import.meta.env.SIDEBAR_COMPILED": JSON.stringify("native"),
+  },
   minify: true,
   compile: target === undefined ? compile : { ...compile, target },
 });
