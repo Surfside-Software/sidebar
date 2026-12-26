@@ -182,12 +182,6 @@ importers:
       '@fontsource-variable/jetbrains-mono':
         specifier: 5.3.1
         version: 5.3.1
-      '@ui-sdk/core':
-        specifier: 0.1.0-beta.16
-        version: 0.1.0-beta.16
-      '@ui-sdk/svelte':
-        specifier: 0.1.0-beta.16
-        version: 0.1.0-beta.16(@ui-sdk/core@0.1.0-beta.16)(svelte@5.57.3)
       effect:
         specifier: 4.1.4
         version: 4.1.4
@@ -1746,15 +1740,6 @@ packages:
   '@typescript/typescript6@6.0.2':
     resolution: {integrity: sha512-mbCddXd+jm7hfx7w2YU64/Av4/NqqeG3GoRZgxPcgoTxYjhrcfJRw9ULch71SS4G+Q3bOXFhRvPqjguN0Hyp5w==}
     hasBin: true
-
-  '@ui-sdk/core@0.1.0-beta.16':
-    resolution: {integrity: sha512-I2GMqOviLS/lYfIj2lTqKLbae0V9uSnysK+bSdbhuw2De8zNvrLZiDTc0qzsPNiZvB/bMmUZJS5UDA5Q2Pq4Ng==}
-
-  '@ui-sdk/svelte@0.1.0-beta.16':
-    resolution: {integrity: sha512-GSU4G5UaniG/XUCJCIClFa0QBnitLV0d2BxavEJsQ4T6uu0r4n3pwmbEHd48a5H0qfiIqaDhPCHcMk/dJkzWCQ==}
-    peerDependencies:
-      '@ui-sdk/core': ^0.1.0-beta.16
-      svelte: '>=5.33'
 
   '@vitest/browser-preview@5.1.0':
     resolution: {integrity: sha512-z9SbodBSMoJtYy5VTCaSP5SSZfNYRlfIlR0P/uH1PAuhUJbstSyOYvxXCYmqG+EemIiZzd3uGUtREX5zbXLR8A==}
@@ -3597,13 +3582,6 @@ snapshots:
   '@typescript/typescript6@6.0.2':
     dependencies:
       '@typescript/old': typescript@6.0.3
-
-  '@ui-sdk/core@0.1.0-beta.16': {}
-
-  '@ui-sdk/svelte@0.1.0-beta.16(@ui-sdk/core@0.1.0-beta.16)(svelte@5.57.3)':
-    dependencies:
-      '@ui-sdk/core': 0.1.0-beta.16
-      svelte: 5.57.3
 
   '@vitest/browser-preview@5.1.0(@voidzero-dev/vite-plus-core@1.6.0(@types/node@26.6.6)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(yaml@2.9.1))(vitest@5.1.0)':
     dependencies:
