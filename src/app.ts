@@ -36,6 +36,7 @@ export const Inbox = Html.component({
   .make({
     init: ($) => ({
       ...$.props,
+      ...clearSelection,
       saving: false,
       offline: false,
       view: $.props.openFeedback
@@ -45,16 +46,11 @@ export const Inbox = Html.component({
           : "Inspector",
       filter: "All",
       channel: null,
-      replying: false,
       selected: $.props.selectedId ?? null,
-      eventIndex: null,
       search: "",
       drafts: {},
-      asking: false,
       question: "",
       destination: "review",
-      error: null,
-      tools: false,
       client: "codex",
       copied: null,
     }),
@@ -91,13 +87,11 @@ export const Inbox = Html.component({
           $.model.view === "Approvals" && !visibleThreads($.model).some((row) => row.id === id);
 
         const selected = $.evolve({
+          ...clearSelection,
           view: "Inspector",
           ...(hidden ? { filter: "All" as const, channel: null, search: "" } : undefined),
           selected: id,
           eventIndex,
-          asking: false,
-          error: null,
-          tools: false,
           replying: !!$.model.drafts[id],
         });
 
@@ -136,15 +130,12 @@ export const Inbox = Html.component({
           visibleThreads({ ...$.model, threads: [thread] }).length > 0;
 
         return $.evolve({
+          ...clearSelection,
           threads,
           saving: false,
           view: "Inspector",
           selected: thread.id,
           eventIndex: Change.guards.Ask(change) ? null : traceEvents(thread).length - 1,
-          asking: false,
-          tools: false,
-          replying: false,
-          error: null,
           filter: keepFilters ? $.model.filter : "All",
           channel: keepFilters ? $.model.channel : null,
           search: keepFilters ? $.model.search : "",

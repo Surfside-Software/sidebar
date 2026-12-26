@@ -216,15 +216,11 @@ export function delivery(thread: Thread) {
     };
   }
 
-  if (failure) {
-    if (queued && queued.time <= failure.time) {
-      intervals.push(
-        { label: "Until queued", start, end: queued.time },
-        { label: "Until failure", start: queued.time, end: failure.time },
-      );
-    } else {
-      intervals.push({ label: "Until failure", start, end: failure.time });
-    }
+  if (failure && queued) {
+    intervals.push(
+      { label: "Until queued", start, end: queued.time },
+      { label: "Until failure", start: queued.time, end: failure.time },
+    );
 
     return {
       events,
